@@ -17,11 +17,13 @@ const createPostSchema = z.object({
     servings: z.number().optional(),
     prepTime: z.number().optional(),
     cookTime: z.number().optional(),
+    totalTime: z.number().int().min(0).max(2147483647).nullable().optional(),
     difficulty: z.enum(['easy', 'medium', 'hard']).optional(),
     ingredients: z.array(z.object({
       name: z.string().min(1),
       quantity: z.string().min(1),
       unit: z.string().optional(),
+      ingredientId: z.string().uuid().optional(),
     })).min(1),
     instructions: z.array(z.object({
       step: z.number(),
@@ -34,6 +36,7 @@ const createPostSchema = z.object({
       fat: z.number().optional(),
       fiber: z.number().optional(),
     }).optional(),
+    nutritionMode: z.enum(['auto', 'custom']).optional(),
   }).optional(),
 })
 
@@ -199,11 +202,12 @@ export async function searchPostsHandler(req: AuthRequest, res: Response, next: 
     const difficulty = ['easy', 'medium', 'hard'].includes(String(req.query.difficulty).toLowerCase())
       ? String(req.query.difficulty)
       : undefined
-    const ingredients = String(req.query.ingredients ?? '')
-      .split(',')
-      .map((s) => s.trim().slice(0, 40))
-      .filter((s) => s.length >= 2)
-      .slice(0, 8)
+    const pantry = String(req.query.ingredients ?? '')
+    const ingredients = pantry
+      .split(pantry.includes(';') ? ';' : ',')
+      .map((s) => s.trim().slice(0, 120))
+      .filter(Boolean)
+      .slice(0, 50)
     const { page, limit } = parsePagination(req)
 
     if (!query && !category && !ingredients.length) {

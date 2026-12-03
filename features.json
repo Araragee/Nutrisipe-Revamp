@@ -1,0 +1,149 @@
+[
+    {
+        "name": "quiz_avg",
+        "description": "Average Quiz Score",
+        "type": "numeric",
+        "source": "quizzes",
+        "aggregation": "mean",
+        "is_system": true,
+        "risk_criterion": {
+            "setting_key": "passing_threshold",
+            "direction": "below",
+            "label": "Low Mastery (Quiz Avg)"
+        }
+    },
+    {
+        "name": "attendance_rate",
+        "description": "Attendance Rate",
+        "type": "numeric",
+        "source": "attendance",
+        "aggregation": "custom_attendance",
+        "is_system": true,
+        "risk_criterion": {
+            "setting_key": "attendance_threshold",
+            "direction": "below",
+            "scale": 0.01,
+            "label": "Low Attendance"
+        }
+    },
+    {
+        "name": "last_login_gap",
+        "description": "Days Since Last Login",
+        "type": "numeric",
+        "source": "attendance",
+        "aggregation": "custom_login_gap",
+        "is_system": true,
+        "risk_criterion": {
+            "setting_key": "login_gap_threshold",
+            "direction": "above",
+            "label": "Low Consistency (Login Gap)"
+        }
+    },
+    {
+        "name": "avg_session_time",
+        "description": "Average Session Duration (min)",
+        "type": "numeric",
+        "source": "attendance",
+        "aggregation": "mean",
+        "is_system": true,
+        "risk_criterion": {
+            "setting_key": "session_time_threshold",
+            "direction": "below",
+            "label": "Low Session Time"
+        }
+    },
+    {
+        "name": "video_clicks",
+        "description": "Video Resource Interactions",
+        "type": "numeric",
+        "source": "interactions",
+        "aggregation": "count_video",
+        "is_system": true,
+        "risk_criterion": {
+            "setting_key": "video_clicks_threshold",
+            "direction": "below",
+            "label": "Low Video Engagement"
+        }
+    },
+    {
+        "name": "pdf_clicks",
+        "description": "PDF Resource Interactions",
+        "type": "numeric",
+        "source": "interactions",
+        "aggregation": "count_pdf",
+        "is_system": true,
+        "risk_criterion": {
+            "setting_key": "pdf_clicks_threshold",
+            "direction": "below",
+            "label": "Low PDF Engagement"
+        }
+    },
+    {
+        "name": "resource_clicks",
+        "description": "Total Resource Interactions",
+        "type": "numeric",
+        "source": "interactions",
+        "aggregation": "count",
+        "is_system": true,
+        "risk_criterion": {
+            "setting_key": "total_resource_interactions_threshold",
+            "direction": "below",
+            "label": "Low Total Engagement"
+        }
+    },
+    {
+        "name": "avg_resource_duration",
+        "description": "Average Resource Engagement Time (sec)",
+        "type": "numeric",
+        "source": "resource_logs",
+        "aggregation": "mean",
+        "field": "duration_seconds",
+        "is_system": true,
+        "risk_criterion": {
+            "setting_key": "avg_resource_engagement_time_threshold",
+            "direction": "below",
+            "label": "Low Resource Duration"
+        }
+    },
+    {
+        "name": "avg_scroll_depth",
+        "description": "Average Scroll Depth",
+        "type": "numeric",
+        "source": "resource_logs",
+        "aggregation": "mean",
+        "field": "scroll_engagement_score",
+        "is_system": true,
+        "risk_criterion": {
+            "setting_key": "avg_scroll_depth_threshold",
+            "direction": "below",
+            "label": "Low Scroll Depth"
+        }
+    },
+    {
+        "name": "afk_rate",
+        "description": "AFK Rate",
+        "type": "numeric",
+        "source": "resource_logs",
+        "aggregation": "mean_boolean",
+        "field": "is_afk",
+        "is_system": true,
+        "risk_criterion": {
+            "setting_key": "afk_rate_threshold",
+            "direction": "above",
+            "label": "High AFK Rate"
+        }
+    },
+    {
+        "name": "subject_average",
+        "description": "Total Subject Average",
+        "type": "numeric",
+        "source": "quizzes",
+        "aggregation": "mean",
+        "is_system": true,
+        "risk_criterion": {
+            "setting_key": "subject_average_threshold",
+            "direction": "below",
+            "label": "Low Subject Average"
+        }
+    }
+]

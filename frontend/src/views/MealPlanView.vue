@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import BaseIcons from '@/components/base/BaseIcons.vue'
 import { logger } from '@/utils/logger'
-import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { useRouter } from 'vue-router'
-import { mealPlansApi, type MealPlan, type MealSlot } from '@/http/endpoints/mealPlans'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { mealPlansApi, MEAL_SLOTS, type MealPlan, type MealSlot } from '@/http/endpoints/mealPlans'
 import { usersApi } from '@/http/endpoints/users'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
@@ -11,13 +11,16 @@ import { resolveImage } from '@/utils/imageUrl'
 import { toLocalIsoDate } from '@/utils/date'
 import { AMDR, macroDistribution } from '@/utils/nutritionTargets'
 import { DialogTitle } from '@headlessui/vue'
+import type { Post } from '@/types/Post'
+import PlanMealModal from '@/components/recipe/PlanMealModal.vue'
 import BaseModal from '@/components/base/BaseModal.vue'
 
+const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 const uiStore = useUiStore()
 
-const SLOTS: MealSlot[] = ['breakfast', 'lunch', 'dinner', 'snack']
+const SLOTS = MEAL_SLOTS
 const SLOT_ICONS: Record<MealSlot, string> = {
   breakfast: '🍳',
   lunch: '🥗',
@@ -34,8 +37,14 @@ function startOfWeek(d: Date): Date {
   return date
 }
 
-const weekStart = ref(startOfWeek(new Date()))
-const selectedDate = ref(new Date())
+function requestedDate() {
+  if (typeof route.query.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(route.query.date)) return new Date()
+  const date = new Date(`${route.query.date}T12:00:00`)
+  return toLocalIsoDate(date) === route.query.date ? date : new Date()
+}
+
+const selectedDate = ref(requestedDate())
+const weekStart = ref(startOfWeek(selectedDate.value))
 
 const weekEnd = computed(() => {
   const d = new Date(weekStart.value)
@@ -54,6 +63,7 @@ const days = computed(() => {
 
 const plans = ref<MealPlan[]>([])
 const isLoading = ref(false)
+let weekRequest = 0
 
 function fmtIso(d: Date): string {
   return toLocalIsoDate(d)
@@ -79,7 +89,7 @@ function isToday(d: Date): boolean {
 const plansByCell = computed(() => {
   const map: Record<string, MealPlan[]> = {}
   for (const p of plans.value) {
-    const key = `${fmtIso(new Date(p.date))}|${p.slot}`
+    const key = `${p.date.slice(0, 10)}|${p.slot}`
     if (!map[key]) map[key] = []
     map[key].push(p)
   }
@@ -87,16 +97,17 @@ const plansByCell = computed(() => {
 })
 
 async function loadWeek() {
+  const request = ++weekRequest
   isLoading.value = true
   try {
     const from = toLocalIsoDate(weekStart.value)
     const to = toLocalIsoDate(weekEnd.value)
     const response = await mealPlansApi.list(from, to)
-    plans.value = response.data.data
+    if (request === weekRequest) plans.value = response.data.data
   } catch (error) {
     logger.error('Failed to load plans:', error)
   } finally {
-    isLoading.value = false
+    if (request === weekRequest) isLoading.value = false
   }
 }
 
@@ -124,48 +135,76 @@ function isSelected(d: Date): boolean {
 const showPicker = ref(false)
 const pickerCell = ref<{ date: Date; slot: MealSlot } | null>(null)
 const pickerSearch = ref('')
-const pickerPosts = ref<any[]>([])
+const pickerPosts = ref<Post[]>([])
 const isPickerLoading = ref(false)
+const pickerError = ref(false)
+const pickerPage = ref(1)
+const pickerPageCount = ref(0)
+const addingPost = ref(false)
+const editingPlan = ref<MealPlan | null>(null)
+let pickerRequest = 0
 
-async function openPicker(date: Date, slot: MealSlot) {
-  pickerCell.value = { date, slot }
-  pickerSearch.value = ''
-  showPicker.value = true
-  if (pickerPosts.value.length === 0) {
-    isPickerLoading.value = true
-    try {
-      if (authStore.user?.id) {
-        const res = await usersApi.getSavedPosts(authStore.user.id, 1, 40)
-        pickerPosts.value = res.data.data.map((item: any) => item.post || item)
-      }
-    } catch (error) {
-      logger.error('Picker load error:', error)
-    } finally {
-      isPickerLoading.value = false
-    }
+async function loadPicker(page = 1) {
+  if (!authStore.user?.id) return
+  const request = ++pickerRequest
+  isPickerLoading.value = true
+  pickerError.value = false
+  try {
+    const { data } = await usersApi.getSavedPosts(authStore.user.id, page, 20, pickerSearch.value.trim())
+    if (request !== pickerRequest) return
+    pickerPosts.value = data.data
+    pickerPage.value = page
+    pickerPageCount.value = data.pagination.totalPages
+  } catch (error) {
+    if (request === pickerRequest) pickerError.value = true
+    logger.error('Picker load error:', error)
+  } finally {
+    if (request === pickerRequest) isPickerLoading.value = false
   }
 }
 
-const filteredPickerPosts = computed(() => {
-  const q = pickerSearch.value.trim().toLowerCase()
-  if (!q) return pickerPosts.value
-  return pickerPosts.value.filter((p) => p.title?.toLowerCase().includes(q))
+watch([showPicker, pickerSearch], ([open], _, onCleanup) => {
+  pickerRequest++
+  if (!open) return
+  isPickerLoading.value = true
+  const timer = setTimeout(loadPicker, pickerSearch.value ? 200 : 0)
+  onCleanup(() => clearTimeout(timer))
 })
 
-async function pickPost(post: any) {
-  if (!pickerCell.value) return
+function openPicker(date: Date, slot: MealSlot) {
+  pickerCell.value = { date, slot }
+  pickerSearch.value = ''
+  showPicker.value = true
+}
+
+async function pickPost(post: Post) {
+  if (!pickerCell.value || addingPost.value) return
+  addingPost.value = true
   try {
     const response = await mealPlansApi.create({
       postId: post.id,
       date: toLocalIsoDate(pickerCell.value.date),
       slot: pickerCell.value.slot,
-      servings: post.recipe?.servings ?? 2,
     })
     plans.value.push(response.data.data)
     showPicker.value = false
-  } catch (error) {
+  } catch {
     uiStore.showToast('Failed to add to plan', 'error')
+  } finally {
+    addingPost.value = false
   }
+}
+
+function onPlanUpdated(plan: MealPlan) {
+  plans.value = plans.value.filter((entry) => entry.id !== plan.id)
+  const date = plan.date.slice(0, 10)
+  if (date >= fmtIso(weekStart.value) && date <= fmtIso(weekEnd.value)) plans.value.push(plan)
+  editingPlan.value = null
+  uiStore.showToast('Meal plan updated', 'success')
+}
+
+function plannedRecipeRoute(plan: MealPlan) {
+  return { path: `/recipes/${plan.postId}`, query: { servings: plan.servings } }
 }
 
 async function removePlan(id: string) {
@@ -208,7 +247,7 @@ async function performDrop(id: string, date: Date, slot: MealSlot) {
   const plan = plans.value.find((p) => p.id === id)
   if (!plan) return
   const newDateIso = toLocalIsoDate(date)
-  if (fmtIso(new Date(plan.date)) === fmtIso(date) && plan.slot === slot) return
+  if (plan.date.slice(0, 10) === fmtIso(date) && plan.slot === slot) return
   const original = { date: plan.date, slot: plan.slot }
   plan.date = newDateIso
   plan.slot = slot
@@ -254,7 +293,7 @@ function createTouchClone(source: HTMLElement): HTMLElement {
 }
 
 function onChipPointerDown(e: PointerEvent, planId: string) {
-  if (e.pointerType === 'mouse') return
+  if (e.pointerType === 'mouse' || (e.target as HTMLElement).closest('button, a')) return
   e.preventDefault()
   draggingId.value = planId
   touchCloneEl = createTouchClone(e.currentTarget as HTMLElement)
@@ -286,7 +325,7 @@ async function onGlobalPointerUp(e: PointerEvent) {
 
   if (!cellKey) return
   const [dateStr, slot] = cellKey.split('|') as [string, MealSlot]
-  await performDrop(id, new Date(dateStr), slot)
+  await performDrop(id, new Date(`${dateStr}T12:00:00`), slot)
 }
 
 onMounted(() => {
@@ -347,7 +386,7 @@ const weekNutrition = computed(() => {
     totals.carbs += carb * factor
     totals.fat += fat * factor
 
-    const key = fmtIso(new Date(plan.date))
+    const key = plan.date.slice(0, 10)
     if (!byDay[key]) byDay[key] = { calories: 0, protein: 0, carbs: 0, fat: 0 }
     byDay[key].calories += cal * factor
     byDay[key].protein += pro * factor
@@ -444,14 +483,18 @@ const selectedDayCalories = computed(() => {
               <div
                 v-for="plan in selectedDayPlansBySlot[slot]"
                 :key="plan.id"
-                @click="router.push(`/recipes/${plan.postId}`)"
                 class="relative flex items-center gap-3 p-2 rounded-2xl bg-surface border border-border shadow-card active:scale-[0.99] transition-transform duration-200"
               >
                 <img :src="resolveImage(plan.post?.imageUrl, plan.postId)" :alt="plan.post?.title" class="w-16 h-16 rounded-xl object-cover shrink-0 outline outline-1 outline-black/10 dark:outline-white/10 -outline-offset-1" />
                 <div class="min-w-0 flex-1">
-                  <p class="font-bold text-sm leading-tight line-clamp-2">{{ plan.post?.title }}</p>
+                  <RouterLink :to="plannedRecipeRoute(plan)" class="block font-bold text-sm leading-tight line-clamp-2">{{ plan.post?.title }}</RouterLink>
                   <p class="text-xs text-text-dim mt-0.5">{{ plan.servings }} servings</p>
                 </div>
+                <button
+                  @click="editingPlan = plan"
+                  class="px-2 h-9 shrink-0 rounded-full bg-background-secondary text-xs font-bold text-text-dim hover:text-orange"
+                  :aria-label="`Edit ${plan.post?.title}`"
+                >Edit</button>
                 <button
                   @click.stop="removePlan(plan.id)"
                   class="w-9 h-9 shrink-0 rounded-full bg-background-secondary text-text-dim hover:text-red-500 flex items-center justify-center transition-colors"
@@ -510,14 +553,18 @@ const selectedDayCalories = computed(() => {
               @dragstart="onDragStart($event, plan.id)"
               @dragend="onDragEnd"
               @pointerdown="onChipPointerDown($event, plan.id)"
-              @click="router.push(`/recipes/${plan.postId}`)"
             >
               <img :src="resolveImage(plan.post?.imageUrl, plan.postId)" :alt="plan.post?.title" class="w-full h-16 object-cover pointer-events-none" />
               <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent pointer-events-none"></div>
               <div class="absolute inset-x-0 bottom-0 p-1.5 pointer-events-none">
-                <p class="text-[10px] font-bold text-white leading-tight truncate">{{ plan.post?.title }}</p>
+                <RouterLink :to="plannedRecipeRoute(plan)" class="block text-[10px] font-bold text-white leading-tight truncate pointer-events-auto">{{ plan.post?.title }}</RouterLink>
                 <p class="text-[9px] text-white/70 truncate">{{ plan.servings }} serv</p>
               </div>
+              <button
+                @click.stop="editingPlan = plan"
+                :aria-label="`Edit ${plan.post?.title}`"
+                class="absolute top-1 left-1 h-5 px-1.5 rounded-full bg-black/70 text-white text-[10px]"
+              >Edit</button>
               <button
                 @click.stop="removePlan(plan.id)"
                 class="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 text-white text-[10px] opacity-0 group-hover/chip:opacity-100 transition-all"
@@ -615,7 +662,17 @@ const selectedDayCalories = computed(() => {
       <div v-if="isLoading" class="text-center text-text-dim mt-6 text-sm">Loading…</div>
     </div>
 
-    <BaseModal :show="showPicker" size="lg" @close="showPicker = false">
+    <PlanMealModal
+      v-if="editingPlan"
+      :plan="editingPlan"
+      :post-id="editingPlan.postId"
+      :recipe-title="editingPlan.post?.title ?? 'Planned recipe'"
+      :servings="editingPlan.servings"
+      @close="editingPlan = null"
+      @saved="onPlanUpdated"
+    />
+
+    <BaseModal :show="showPicker" size="lg" @close="!addingPost && (showPicker = false)">
       <template #header>
         <DialogTitle as="h2" class="font-montserrat text-lg font-bold text-text">Pick a recipe</DialogTitle>
         <p v-if="pickerCell" class="mt-0.5 text-xs text-text-dim">
@@ -631,14 +688,20 @@ const selectedDayCalories = computed(() => {
       />
         <div>
           <div v-if="isPickerLoading" class="text-center py-12 text-text-dim text-sm">Loading saved recipes…</div>
-          <div v-else-if="filteredPickerPosts.length === 0" class="text-center py-12 text-text-dim text-sm">
-            No saved recipes yet. <RouterLink to="/" class="text-orange font-bold">Discover some →</RouterLink>
+          <div v-else-if="pickerError" class="text-center py-12 text-sm">
+            <p role="alert">Couldn’t load saved recipes.</p>
+            <button type="button" class="mt-2 font-bold text-orange" @click="loadPicker()">Try again</button>
+          </div>
+          <div v-else-if="pickerPosts.length === 0" class="text-center py-12 text-text-dim text-sm">
+            <template v-if="pickerSearch.trim()">No saved recipes match “{{ pickerSearch.trim() }}”.</template>
+            <template v-else>No saved recipes yet. <RouterLink to="/" class="text-orange font-bold">Discover some →</RouterLink></template>
           </div>
           <div v-else class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <button
-              v-for="post in filteredPickerPosts"
+              v-for="post in pickerPosts"
               :key="post.id"
               @click="pickPost(post)"
+              :disabled="addingPost"
               class="flex gap-3 items-center p-2 rounded-2xl border border-border bg-background-secondary/40 hover:border-orange hover:bg-orange-soft transition-[border-color,background-color,transform] duration-200 text-left active:scale-[0.98]"
             >
               <img :src="resolveImage(post.imageUrl, post.id)" :alt="post.title" class="w-16 h-16 rounded-xl object-cover shrink-0 outline outline-1 outline-black/10 dark:outline-white/10 -outline-offset-1" />
@@ -649,6 +712,11 @@ const selectedDayCalories = computed(() => {
             </button>
           </div>
         </div>
+      <nav v-if="!isPickerLoading && !pickerError && pickerPageCount > 1" aria-label="Saved recipe pages" class="mt-4 flex items-center justify-between gap-2 text-sm">
+        <button type="button" class="font-bold text-orange disabled:opacity-40" :disabled="pickerPage <= 1 || addingPost" @click="loadPicker(pickerPage - 1)">Previous</button>
+        <span>{{ pickerPage }} of {{ pickerPageCount }}</span>
+        <button type="button" class="font-bold text-orange disabled:opacity-40" :disabled="pickerPage >= pickerPageCount || addingPost" @click="loadPicker(pickerPage + 1)">Next</button>
+      </nav>
     </BaseModal>
   </div>
 </template>

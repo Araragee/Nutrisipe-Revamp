@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import BaseIcons from '@/components/base/BaseIcons.vue'
 import { logger } from '@/utils/logger'
-import { ref, onMounted, computed, watch } from 'vue'
+import { ref, onMounted, computed, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { postsApi } from '@/http/endpoints/posts'
 import { useAuthStore } from '@/stores/auth'
@@ -14,12 +14,16 @@ import RatingList from '@/components/ratings/RatingList.vue'
 import RatingHistogram from '@/components/ratings/RatingHistogram.vue'
 import CommentSection from '@/components/post/CommentSection.vue'
 import VariationList from '@/components/variations/VariationList.vue'
+import PlanMealModal from '@/components/recipe/PlanMealModal.vue'
+import type { MealPlan } from '@/http/endpoints/mealPlans'
+import CookedPhotoModal from '@/components/recipe/CookedPhotoModal.vue'
+import type { Comment } from '@/types/Comment'
 import CookMode from '@/components/recipe/CookMode.vue'
 import CollectionModal from '@/components/profile/CollectionModal.vue'
 import { variationsApi } from '@/http/endpoints/variations'
 import { ratingsApi } from '@/http/endpoints/ratings'
 import { resolveImage } from '@/utils/imageUrl'
-import { scaleQuantity } from '@/utils/scaleQuantity'
+import { ingredientQuantity } from '@/utils/scaleQuantity'
 import { detectAllergens } from '@/utils/allergens'
 import { preferencesApi } from '@/http/endpoints/preferences'
 import { usePostActions } from '@/composables/usePostActions'
@@ -42,6 +46,44 @@ const ratingListRef = ref<any>(null)
 const histogramRef = ref<any>(null)
 const showCollectionModal = ref(false)
 const showCookMode = ref(false)
+const showPlanMeal = ref(false)
+const plannedDate = ref('')
+const showCookedPhoto = ref(false)
+const commentsRef = ref<InstanceType<typeof CommentSection> | null>(null)
+const recipeComments = ref<HTMLElement | null>(null)
+
+function openCookedPhoto() {
+  showCookMode.value = false
+  if (!authStore.isAuthenticated) {
+    router.push({ path: '/login', query: { redirect: route.fullPath } })
+    return
+  }
+  showCookedPhoto.value = true
+}
+
+async function onCookedPublished(comment: Comment) {
+  showCookedPhoto.value = false
+  commentsRef.value?.prependComment(comment)
+  activeTab.value = 'reviews'
+  uiStore.showToast('Your photo and note were shared', 'success')
+  await nextTick()
+  recipeComments.value?.focus()
+}
+
+function openPlanMeal() {
+  if (!authStore.isAuthenticated) {
+    router.push({ path: '/login', query: { redirect: route.fullPath } })
+    return
+  }
+  showPlanMeal.value = true
+}
+
+function onMealPlanned(plan: MealPlan) {
+  targetServings.value = plan.servings
+  showPlanMeal.value = false
+  uiStore.showToast('Added to your meal plan', 'success')
+  plannedDate.value = plan.date.slice(0, 10)
+}
 const isForking = ref(false)
 const hasInstructions = computed(
   () => (post.value?.recipe?.instructions?.length ?? 0) > 0,
@@ -59,12 +101,11 @@ const scaleFactor = computed(() => {
 })
 const scaledIngredients = computed(() => {
   const list = post.value?.recipe?.ingredients ?? []
-  if (scaleFactor.value === 1) return list
-  return list.map((ing: any) => ({ ...ing, quantity: scaleQuantity(ing.quantity, scaleFactor.value) }))
+  return list.map((ing) => ({ ...ing, quantity: ingredientQuantity(ing.quantity, ing.unit, scaleFactor.value) }))
 })
 function adjustServings(delta: number) {
   const current = targetServings.value ?? baseServings.value ?? 1
-  targetServings.value = Math.max(1, current + delta)
+  targetServings.value = Math.min(Math.max(50, baseServings.value ?? 0), Math.max(1, current + delta))
 }
 function resetServings() {
   targetServings.value = baseServings.value
@@ -92,7 +133,7 @@ const nutritionFacts = computed(() => {
 
 const prepTime = computed(() => post.value?.recipe?.prepTime ?? 0)
 const cookTime = computed(() => post.value?.recipe?.cookTime ?? 0)
-const totalTime = computed(() => prepTime.value + cookTime.value)
+const totalTime = computed(() => post.value?.recipe?.totalTime ?? (prepTime.value + cookTime.value))
 
 function formatMinutes(mins: number): string {
   if (!mins || mins <= 0) return '—'
@@ -158,10 +199,17 @@ async function forkRecipe() {
 async function loadPost() {
   if (!postId.value) return
   isLoading.value = true
+  showPlanMeal.value = false
+  showCookMode.value = false
+  showCookedPhoto.value = false
   try {
     const response = await postsApi.getById(postId.value)
     post.value = response.data.data
-    targetServings.value = post.value?.recipe?.servings ?? null
+    const plannedServings = Number(route.query.servings)
+    targetServings.value = Number.isInteger(plannedServings) && plannedServings >= 1 && plannedServings <= 50
+      ? plannedServings
+      : post.value?.recipe?.servings ?? null
+    plannedDate.value = ''
 
     const relatedRes = await postsApi.getRelated(postId.value)
     relatedPosts.value = relatedRes.data.data
@@ -334,9 +382,9 @@ const recipeImage = computed(() =>
                       <div v-if="baseServings" class="flex items-center justify-between gap-3 p-2 pl-5 bg-background-secondary border border-border rounded-full">
                          <span class="text-[11px] font-montserrat font-bold uppercase tracking-widest text-text-dim">Servings</span>
                          <div class="flex items-center gap-1.5">
-                            <button @click="adjustServings(-1)" :disabled="(targetServings ?? baseServings) <= 1" class="w-9 h-9 rounded-full bg-surface border border-border text-text font-bold text-lg flex items-center justify-center transition-transform duration-150 ease-out hover:border-orange hover:text-orange active:scale-[0.92] disabled:opacity-40 disabled:hover:border-border disabled:hover:text-text">−</button>
+                            <button aria-label="Decrease servings" @click="adjustServings(-1)" :disabled="(targetServings ?? baseServings) <= 1" class="w-9 h-9 rounded-full bg-surface border border-border text-text font-bold text-lg flex items-center justify-center transition-transform duration-150 ease-out hover:border-orange hover:text-orange active:scale-[0.92] disabled:opacity-40 disabled:hover:border-border disabled:hover:text-text">−</button>
                             <span class="font-montserrat font-extrabold text-lg w-10 text-center tabular-nums">{{ targetServings ?? baseServings }}</span>
-                            <button @click="adjustServings(1)" class="w-9 h-9 rounded-full bg-surface border border-border text-text font-bold text-lg flex items-center justify-center transition-transform duration-150 ease-out hover:border-orange hover:text-orange active:scale-[0.92]">+</button>
+                            <button aria-label="Increase servings" :disabled="(targetServings ?? 0) >= Math.max(50, baseServings ?? 0)" @click="adjustServings(1)" class="w-9 h-9 rounded-full bg-surface border border-border text-text font-bold text-lg flex items-center justify-center transition-transform duration-150 ease-out hover:border-orange hover:text-orange active:scale-[0.92]">+</button>
                             <button v-if="scaleFactor !== 1" @click="resetServings" class="ml-1.5 mr-1 text-[10px] font-montserrat font-bold uppercase tracking-widest text-orange hover:underline">Reset</button>
                          </div>
                       </div>
@@ -379,7 +427,9 @@ const recipeImage = computed(() =>
                          <RatingInput @submit="handleRatingSubmit" />
                       </div>
                       <RatingList ref="ratingListRef" :post-id="post.id" />
-                      <CommentSection :post-id="post.id" />
+                      <div ref="recipeComments" tabindex="-1" class="scroll-mt-20">
+                        <CommentSection :key="post.id" ref="commentsRef" :post-id="post.id" />
+                      </div>
                    </section>
                 </div>
              </div>
@@ -405,6 +455,10 @@ const recipeImage = computed(() =>
                    <button v-if="hasInstructions" @click="showCookMode = true" class="w-full h-12 rounded-btn bg-orange text-white font-montserrat font-bold text-xs uppercase tracking-widest flex items-center justify-center gap-2 shadow-[0_8px_24px_rgba(255,107,53,0.35)] transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-[0_12px_30px_rgba(255,107,53,0.4)] active:scale-[0.98]">
                       <BaseIcons name="play" :solid="true" size="sm" /> Start Cook Mode
                    </button>
+                   <button v-if="post.recipe" class="recipe-action w-full" @click="openPlanMeal">
+                     Plan this meal
+                   </button>
+                   <RouterLink v-if="plannedDate" :to="{ path: '/plan', query: { date: plannedDate } }" class="block text-center text-sm font-bold text-orange hover:underline">View in meal plan</RouterLink>
                    <div class="grid grid-cols-2 gap-2.5">
                       <button @click="showCollectionModal = true" class="recipe-action">
                          <BaseIcons name="folder-plus" size="sm" /> Save
@@ -444,12 +498,30 @@ const recipeImage = computed(() =>
 
     <CollectionModal v-if="post && showCollectionModal" :show="showCollectionModal" :post-id="post.id" @close="showCollectionModal = false" />
 
+    <PlanMealModal
+      v-if="post && showPlanMeal"
+      :post-id="post.id"
+      :recipe-title="post.title"
+      :servings="targetServings || 2"
+      @close="showPlanMeal = false"
+      @saved="onMealPlanned"
+    />
+
+    <CookedPhotoModal
+      v-if="post && showCookedPhoto"
+      :post-id="post.id"
+      :recipe-title="post.title"
+      @close="showCookedPhoto = false"
+      @published="onCookedPublished"
+    />
+
     <CookMode
       v-if="post"
       :show="showCookMode"
       :title="post.title"
       :instructions="post.recipe?.instructions ?? []"
       @close="showCookMode = false"
+      @cooked="openCookedPhoto"
     />
   </div>
 </template>

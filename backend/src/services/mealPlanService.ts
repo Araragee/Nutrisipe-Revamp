@@ -1,3 +1,4 @@
+import { AppError } from '../middleware/errorHandler'
 import { prisma } from '../lib/prisma'
 import { transformPost } from '../utils/modelTransformer'
 
@@ -60,13 +61,23 @@ export async function listPlans(userId: string, from: Date, to: Date) {
 }
 
 export async function createPlan(userId: string, data: CreateInput) {
+  const post = await prisma.post.findFirst({
+    where: {
+      id: data.postId,
+      OR: [{ userId }, { isPublic: true, user: { isBanned: false } }],
+      recipe: { isNot: null },
+    },
+    select: { id: true, recipe: { select: { servings: true } } },
+  })
+  if (!post) throw new AppError(404, 'Recipe not found')
+
   const plan = await prisma.mealPlan.create({
     data: {
       userId,
       postId: data.postId,
       date: data.date,
       slot: data.slot,
-      servings: data.servings ?? 2,
+      servings: data.servings ?? Math.min(50, Math.max(1, post.recipe?.servings || 2)),
       notes: data.notes,
     },
     include: POST_INCLUDE,
@@ -98,6 +109,8 @@ export async function deletePlan(userId: string, id: string) {
 
 interface AggregatedItem {
   name: string
+  unit: string
+  total: number | null
   quantities: string[]
   fromPosts: { postId: string; title: string; servings: number; baseServings: number | null }[]
 }
@@ -119,8 +132,8 @@ const FRACTION_MAP: Record<string, number> = {
 function parseQuantity(raw: string): ParsedQty {
   if (!raw) return { value: null, unit: '' }
   const trimmed = raw.trim()
-  const m = trimmed.match(/^(\d+\s+\d+\/\d+|\d+\/\d+|\d+\.\d+|\d+)\s*(.*)$/)
-  if (!m) return { value: null, unit: trimmed }
+  const m = trimmed.match(/^(\d+\s+\d+\/\d+|\d+\/\d+|(?:\d+)?\.\d+|\d+)\s*(.*)$/)
+  if (!m) return { value: null, unit: '' }
   const numPart = m[1]
   const unit = (m[2] || '').trim()
   let value: number
@@ -132,7 +145,7 @@ function parseQuantity(raw: string): ParsedQty {
   } else {
     value = parseFloat(numPart)
   }
-  if (isNaN(value)) return { value: null, unit: trimmed }
+  if (!Number.isFinite(value) || /^[\d/–—-]|^to\s+\d/i.test(unit)) return { value: null, unit: '' }
   return { value, unit }
 }
 
@@ -142,8 +155,7 @@ function evalFrac(s: string): number {
 }
 
 function formatNumber(v: number): string {
-  if (Math.abs(v - Math.round(v)) < 0.01) return String(Math.round(v))
-  return (Math.round(v * 100) / 100).toString()
+  return Number(v.toFixed(2)).toString()
 }
 
 type Category =
@@ -267,8 +279,7 @@ export async function getGroceryList(userId: string, from: Date, to: Date) {
     },
   })
 
-  type Bucket = Record<string, AggregatedItem>
-  const buckets: Bucket = {}
+  const buckets = new Map<string, AggregatedItem>()
 
   for (const plan of plans) {
     const recipe = plan.post?.recipe
@@ -284,30 +295,31 @@ export async function getGroceryList(userId: string, from: Date, to: Date) {
     const factor = baseServings && baseServings > 0 ? plan.servings / baseServings : 1
 
     for (const ing of ingredients) {
-      const name = (ing.name ?? '').trim()
+      const name = typeof ing?.name === 'string' ? ing.name.trim() : ''
       if (!name) continue
-      const qtyStr = (ing.quantity ?? '').trim()
-      const parsed = parseQuantity(qtyStr)
-      const key = `${name.toLowerCase()}|${parsed.unit.toLowerCase()}`
+      const quantity = String(ing.quantity ?? '').trim()
+      const separateUnit = typeof ing.unit === 'string' ? ing.unit.trim() : ''
+      const parsed = parseQuantity(quantity)
+      const unit = parsed.unit || separateUnit
+      const key = JSON.stringify([name.toLowerCase(), unit.toLowerCase()])
+      let item = buckets.get(key)
 
-      if (!buckets[key]) {
-        buckets[key] = {
-          name,
-          quantities: [],
-          fromPosts: [],
-        }
+      if (!item) {
+        item = { name, unit, total: 0, quantities: [], fromPosts: [] }
+        buckets.set(key, item)
       }
 
       if (parsed.value != null) {
         const scaled = parsed.value * factor
-        buckets[key].quantities.push(
-          parsed.unit ? `${formatNumber(scaled)} ${parsed.unit}` : formatNumber(scaled),
-        )
-      } else if (qtyStr) {
-        buckets[key].quantities.push(qtyStr)
+        if (item.total !== null) item.total += scaled
+        item.quantities.push([formatNumber(scaled), unit].filter(Boolean).join(' '))
+      } else {
+        item.total = null
+        const raw = [quantity, unit].filter(Boolean).join(' ')
+        if (raw) item.quantities.push(raw)
       }
 
-      buckets[key].fromPosts.push({
+      item.fromPosts.push({
         postId: plan.postId,
         title: plan.post?.title ?? '',
         servings: plan.servings,
@@ -316,25 +328,13 @@ export async function getGroceryList(userId: string, from: Date, to: Date) {
     }
   }
 
-  const items = Object.entries(buckets).map(([key, item]) => {
-    const [, unit] = key.split('|')
-    let total = 0
-    let allNumeric = true
-    for (const q of item.quantities) {
-      const parsed = parseQuantity(q)
-      if (parsed.value == null) {
-        allNumeric = false
-        break
-      }
-      total += parsed.value
-    }
-
+  const items = Array.from(buckets.values(), (item) => {
     const category = classify(item.name)
 
     return {
       name: item.name,
-      unit,
-      total: allNumeric ? formatNumber(total) : null,
+      unit: item.unit,
+      total: item.total === null ? null : formatNumber(item.total),
       raw: item.quantities,
       sources: item.fromPosts,
       category,

@@ -10,7 +10,7 @@ const FRACTION_MAP: Record<string, number> = {
   '7/8': 0.875,
 }
 
-const NUMERIC_RE = /^(\d+\s+\d+\/\d+|\d+\/\d+|\d+\.\d+|\d+)/
+const NUMERIC_RE = /^(\d+\s+\d+\/\d+|\d+\/\d+|(?:\d+)?\.\d+|\d+)/
 
 function parseLeadingNumber(input: string): { value: number | null; rest: string } {
   const trimmed = input.trim()
@@ -39,22 +39,33 @@ function evalFraction(frac: string): number {
 }
 
 function formatNumber(value: number): string {
-  if (Math.abs(value - Math.round(value)) < 0.001) return String(Math.round(value))
+  if (Math.abs(value - Math.round(value)) < 0.000001) return String(Math.round(value))
 
   const whole = Math.floor(value)
   const remainder = value - whole
   for (const [label, decimal] of Object.entries(FRACTION_MAP)) {
-    if (Math.abs(remainder - decimal) < 0.04) {
+    if (Math.abs(remainder - decimal) < 0.000001) {
       return whole > 0 ? `${whole} ${label}` : label
     }
   }
   return value.toFixed(2).replace(/\.?0+$/, '')
 }
 
+function isRangeSuffix(text: string) {
+  return /^[\d/–—-]|^to\s+\d/i.test(text)
+}
+
+export function ingredientQuantity(quantity: string, unit = '', factor = 1): string {
+  const text = String(quantity ?? '').trim()
+  const { value, rest } = parseLeadingNumber(text)
+  const hasEmbeddedUnit = value != null && rest && !isRangeSuffix(rest)
+  return [scaleQuantity(text, factor), hasEmbeddedUnit ? '' : unit.trim()].filter(Boolean).join(' ')
+}
+
 export function scaleQuantity(quantity: string, factor: number): string {
   if (!quantity || factor === 1) return quantity
   const { value, rest } = parseLeadingNumber(quantity)
-  if (value == null) return quantity
+  if (value == null || isRangeSuffix(rest)) return quantity
   const scaled = value * factor
   const num = formatNumber(scaled)
   return rest ? `${num} ${rest}` : num

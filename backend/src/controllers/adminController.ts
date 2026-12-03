@@ -164,6 +164,10 @@ export async function listUsersHandler(req: AuthRequest, res: Response) {
 export async function updateUserRoleHandler(req: AuthRequest, res: Response) {
   try {
     const { id } = req.params
+    if (id === req.userId) {
+      res.status(400).json({ error: 'You cannot change your own account here' })
+      return
+    }
     const { role } = req.body
 
     if (!['USER', 'MODERATOR', 'ADMIN'].includes(role)) {
@@ -193,6 +197,10 @@ export async function updateUserRoleHandler(req: AuthRequest, res: Response) {
 export async function banUserHandler(req: AuthRequest, res: Response) {
   try {
     const { id } = req.params
+    if (id === req.userId) {
+      res.status(400).json({ error: 'You cannot change your own account here' })
+      return
+    }
     const { reason } = req.body
 
     if (!reason || reason.trim().length === 0) {

@@ -155,9 +155,17 @@ function formatDate(dateString: string) {
               </button>
             </div>
           </div>
-          <p v-else class="whitespace-pre-wrap text-pretty text-sm leading-relaxed text-text-muted">
+          <p v-if="comment.imageUrl" class="mt-2 text-xs font-bold text-orange">I made this</p>
+          <p v-if="editingCommentId !== comment.id" class="whitespace-pre-wrap text-pretty text-sm leading-relaxed text-text-muted">
             {{ comment.content }}
           </p>
+          <img
+            v-if="comment.imageUrl"
+            :src="comment.imageUrl"
+            :alt="`Dish made by ${comment.user.displayName}`"
+            class="mt-3 max-h-80 max-w-full rounded-xl object-contain"
+            loading="lazy"
+          />
         </div>
 
         <div class="mt-1.5 flex items-center gap-1 px-1">

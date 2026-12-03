@@ -37,6 +37,13 @@ export async function saveImage(tempPath: string): Promise<UploadResult> {
     const storagePath = `images/${filename}`
     const contentType = getContentType(ext)
 
+    if (env.STORAGE_MOCK) {
+      const target = path.join(env.UPLOAD_DIR, storagePath)
+      await fs.mkdir(path.dirname(target), { recursive: true })
+      await fs.copyFile(tempPath, target)
+      return { url: `/uploads/${storagePath}`, publicId: storagePath }
+    }
+
     fileBuffer = await fs.readFile(tempPath)
 
     const { error } = await supabase.storage

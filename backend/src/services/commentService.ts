@@ -1,35 +1,46 @@
+import { deleteFile, saveImage } from './storageService'
+import { logger } from '../utils/logger'
 import { prisma } from '../lib/prisma'
 import { AppError } from '../middleware/errorHandler'
 import { createNotification } from './notificationService'
 import { processMentions } from './mentionService'
 import { emitPostCommented } from '../socket'
+import { visibleUserFilter } from './blockService'
 
 interface CreateCommentData {
   postId: string
   content: string
   parentId?: string
+  photoPath?: string
+}
+
+async function findVisiblePost(postId: string, userId?: string, requireRecipe = false) {
+  const post = await prisma.post.findFirst({
+    where: {
+      id: postId,
+      OR: [{ isPublic: true, user: { isBanned: false, ...visibleUserFilter(userId) } }, ...(userId ? [{ userId }] : [])],
+      ...(requireRecipe ? { recipe: { isNot: null } } : {}),
+    },
+    select: { userId: true },
+  })
+  if (!post) throw new AppError(404, 'Post not found')
+  return post
 }
 
 export async function createComment(userId: string, data: CreateCommentData) {
-  const { postId, content, parentId } = data
-
-  const post = await prisma.post.findUnique({
-    where: { id: postId },
-  })
-
-  if (!post) {
-    throw new AppError(404, 'Post not found')
-  }
+  const { postId, content, parentId, photoPath } = data
+  const post = await findVisiblePost(postId, userId, !!photoPath)
 
   if (parentId) {
     const parent = await prisma.comment.findUnique({
       where: { id: parentId },
     })
-    if (!parent) {
+    if (!parent || parent.postId !== postId) {
       throw new AppError(404, 'Parent comment not found')
     }
   }
 
+  const photo = photoPath ? await saveImage(photoPath) : null
   const [comment] = await prisma.$transaction([
     prisma.comment.create({
       data: {
@@ -37,6 +48,7 @@ export async function createComment(userId: string, data: CreateCommentData) {
         postId,
         content,
         parentId,
+        imageUrl: photo?.url,
       },
       include: {
         user: {
@@ -57,40 +69,47 @@ export async function createComment(userId: string, data: CreateCommentData) {
         },
       },
     }),
-  ])
+  ]).catch(async (error: unknown) => {
+    if (photo) await deleteFile(photo.publicId)
+    throw error
+  })
 
-  if (post.userId !== userId) {
-    await createNotification({
-      userId: post.userId,
-      actorId: userId,
-      type: 'comment',
-      postId: postId,
-      commentId: comment.id,
-    })
-  }
-
-  if (parentId) {
-    const parentComment = await prisma.comment.findUnique({
-      where: { id: parentId },
-    })
-    if (parentComment && parentComment.userId !== userId && parentComment.userId !== post.userId) {
+  try {
+    if (post.userId !== userId) {
       await createNotification({
-        userId: parentComment.userId,
+        userId: post.userId,
         actorId: userId,
         type: 'comment',
         postId: postId,
         commentId: comment.id,
       })
     }
+
+    if (parentId) {
+      const parentComment = await prisma.comment.findUnique({
+        where: { id: parentId },
+      })
+      if (parentComment && parentComment.userId !== userId && parentComment.userId !== post.userId) {
+        await createNotification({
+          userId: parentComment.userId,
+          actorId: userId,
+          type: 'comment',
+          postId: postId,
+          commentId: comment.id,
+        })
+      }
+    }
+
+    await processMentions(content, userId, 'COMMENT', postId, comment.id)
+
+    const updatedPost = await prisma.post.findUnique({
+      where: { id: postId },
+      select: { commentCount: true }
+    })
+    emitPostCommented(postId, comment.id, userId, updatedPost?.commentCount || 0)
+  } catch (error) {
+    logger.error('Failed to notify after publishing comment:', error)
   }
-
-  await processMentions(content, userId, 'COMMENT', postId, comment.id)
-
-  const updatedPost = await prisma.post.findUnique({
-    where: { id: postId },
-    select: { commentCount: true }
-  })
-  emitPostCommented(postId, comment.id, userId, updatedPost?.commentCount || 0)
 
   return comment
 }
@@ -99,17 +118,17 @@ export async function getCommentsByPost(
   postId: string,
   page: number = 1,
   limit: number = 20,
-  parentId: string | null = null
+  parentId: string | null = null,
+  userId?: string
 ) {
+  await findVisiblePost(postId, userId)
   const skip = (page - 1) * limit
+  const visibleAuthor = { isBanned: false, ...visibleUserFilter(userId) }
+  const where = { postId, parentId: parentId || null, user: visibleAuthor }
 
   const [comments, total] = await Promise.all([
     prisma.comment.findMany({
-      where: { 
-        postId,
-        parentId: parentId || null,
-        user: { isBanned: false },
-      },
+      where,
       include: {
         user: {
           select: {
@@ -120,7 +139,7 @@ export async function getCommentsByPost(
           },
         },
         _count: {
-          select: { replies: true }
+          select: { replies: userId ? { where: { user: visibleUserFilter(userId) } } : true },
         }
       },
       orderBy: {
@@ -129,13 +148,7 @@ export async function getCommentsByPost(
       skip,
       take: limit,
     }),
-    prisma.comment.count({
-      where: { 
-        postId,
-        parentId: parentId || null,
-        user: { isBanned: false },
-      },
-    }),
+    prisma.comment.count({ where }),
   ])
 
   return {
@@ -176,6 +189,7 @@ export async function deleteComment(commentId: string, userId: string) {
     }),
   ])
 
+  if (comment.imageUrl) await deleteFile(comment.imageUrl)
   return { success: true }
 }
 

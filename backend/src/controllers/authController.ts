@@ -1,9 +1,8 @@
 import { Request, Response, NextFunction } from 'express'
 import { z } from 'zod'
 import * as authService from '../services/authService'
-import { AuthRequest } from '../middleware/auth'
+import { AuthRequest, clearAuthCookie, setAuthCookie } from '../middleware/auth'
 import { AppError } from '../middleware/errorHandler'
-import { env } from '../config/env'
 
 const registerSchema = z.object({
   username: z.string().min(3).max(50),
@@ -17,23 +16,16 @@ const loginSchema = z.object({
   password: z.string().min(1).max(128),
 })
 
-function setAuthCookie(res: Response, token: string) {
-  res.cookie('auth_token', token, {
-    httpOnly: true,
-    secure: env.COOKIE_SECURE,
-    sameSite: env.COOKIE_SAMESITE,
-    maxAge: 7 * 24 * 60 * 60 * 1000,
-    path: '/',
-  })
-}
+function sendAuthSession(req: Request, res: Response, result: { user: object; token: string }) {
+  if (req.headers?.['x-auth-transport'] === 'bearer') {
+    clearAuthCookie(res)
+    res.set('Cache-Control', 'no-store')
+    res.json({ success: true, data: { user: result.user, token: result.token } })
+    return
+  }
 
-function clearAuthCookie(res: Response) {
-  res.clearCookie('auth_token', {
-    httpOnly: true,
-    secure: env.COOKIE_SECURE,
-    sameSite: env.COOKIE_SAMESITE,
-    path: '/',
-  })
+  setAuthCookie(res, result.token)
+  res.json({ success: true, data: { user: result.user } })
 }
 
 export async function registerHandler(req: Request, res: Response, next: NextFunction) {
@@ -46,12 +38,7 @@ export async function registerHandler(req: Request, res: Response, next: NextFun
       validated.displayName
     )
 
-    setAuthCookie(res, result.token)
-
-    res.status(201).json({
-      success: true,
-      data: { user: result.user },
-    })
+    sendAuthSession(req, res.status(201), result)
   } catch (error) {
     if (error instanceof z.ZodError) {
       next(new AppError(400, error.errors[0].message))
@@ -66,12 +53,7 @@ export async function loginHandler(req: Request, res: Response, next: NextFuncti
     const validated = loginSchema.parse(req.body)
     const result = await authService.login(validated.email, validated.password)
 
-    setAuthCookie(res, result.token)
-
-    res.json({
-      success: true,
-      data: { user: result.user },
-    })
+    sendAuthSession(req, res, result)
   } catch (error) {
     if (error instanceof z.ZodError) {
       next(new AppError(400, error.errors[0].message))
@@ -104,12 +86,7 @@ export async function googleLoginHandler(req: Request, res: Response, next: Next
     if (typeof credential !== 'string' || !credential) throw new AppError(401, 'Google credential is required')
 
     const result = await authService.googleLogin(credential)
-    setAuthCookie(res, result.token)
-
-    res.json({
-      success: true,
-      data: { user: result.user },
-    })
+    sendAuthSession(req, res, result)
   } catch (error) {
     next(error)
   }
@@ -143,12 +120,7 @@ export async function devLoginHandler(req: Request, res: Response, next: NextFun
     if (!email) throw new AppError(400, 'Email is required')
 
     const result = await authService.devLogin(email)
-    setAuthCookie(res, result.token)
-
-    res.json({
-      success: true,
-      data: { user: result.user },
-    })
+    sendAuthSession(req, res, result)
   } catch (error) {
     next(error)
   }

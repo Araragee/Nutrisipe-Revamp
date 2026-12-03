@@ -86,6 +86,12 @@ export const uploadImage = multer({
   }
 })
 
+export const uploadCookedPhoto = multer({
+  storage,
+  fileFilter: imageFilter,
+  limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 2, fieldSize: 4096 },
+})
+
 export const uploadVideoWithThumbnail = multer({
   storage,
   fileFilter: (req: any, file: any, cb: any) => {

@@ -75,7 +75,8 @@ function onInput(event: Event) {
           @input="onInput"
           @keyup.enter="emit('search')"
           type="text"
-          aria-label="Search recipes, people, or tags"
+          :aria-label="activeType === 'pantry' ? 'Ingredients you have' : 'Search recipes, people, or tags'"
+          :aria-describedby="activeType === 'pantry' ? 'pantry-search-help' : undefined"
           :placeholder="placeholder"
           class="w-full h-16 pl-14 pr-32 bg-surface/90 backdrop-blur-md border-1.5 border-border rounded-2xl text-[15px] font-medium outline-none focus:border-orange focus:ring-4 focus:ring-orange/10 shadow-card-hover transition-all"
         />
@@ -84,6 +85,10 @@ function onInput(event: Event) {
           class="absolute right-2.5 top-2.5 bottom-2.5 px-6 bg-orange text-white rounded-xl font-bold text-sm shadow-md hover:bg-orange-deep active:scale-95 transition-all"
         >Search</button>
       </div>
+
+      <p v-if="activeType === 'pantry'" id="pantry-search-help" class="mt-3 text-xs text-text-muted">
+        Use full ingredient names, separated by commas. If a name contains commas, separate ingredients with semicolons.
+      </p>
 
       <div class="flex flex-wrap gap-2 justify-center mt-5">
         <button

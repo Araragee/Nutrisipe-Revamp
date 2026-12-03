@@ -23,6 +23,10 @@ const {
   postResults,
   userResults,
   isSearching,
+  searchError,
+  resultsQuery,
+  pantryPage,
+  pantryPageCount,
   hasResults,
   showingResultsHeader,
   runSearch,
@@ -78,7 +82,7 @@ onMounted(() => {
       :active-type="searchType"
       :difficulty="difficulty"
       :posts="trendingPosts"
-      @search="runSearch"
+      @search="runSearch()"
       @clear="clearResults"
       @select-filter="setFilter"
       @select-difficulty="setDifficulty"
@@ -93,11 +97,16 @@ onMounted(() => {
 
       <SearchResults
         v-if="showingResultsHeader"
-        :query="searchQuery"
+        :query="resultsQuery"
         :search-type="searchType"
         :posts="postResults"
         :users="userResults"
         :loading="isSearching"
+        :failed="searchError"
+        :page="pantryPage"
+        :page-count="pantryPageCount"
+        @retry="runSearch()"
+        @page="runSearch"
         :current-user-id="authStore.user?.id"
         @clear="clearSearch"
         @open-post="openPost"

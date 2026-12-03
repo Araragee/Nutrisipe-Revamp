@@ -3,6 +3,8 @@ import { AuthRequest } from '../middleware/auth'
 import { prisma } from '../lib/prisma'
 import { transformPost } from '../utils/modelTransformer'
 import { parsePagination } from '../utils/pagination'
+import { visibleUserFilter } from '../services/blockService'
+import type { Prisma } from '@prisma/client'
 import type { Response } from 'express'
 
 export async function searchHandler(req: AuthRequest, res: Response) {
@@ -17,6 +19,25 @@ export async function searchHandler(req: AuthRequest, res: Response) {
     }
 
     const searchQuery = query.trim().replace(/[%_\\]/g, '\\$&')
+    const visibleUser = { isBanned: false, ...visibleUserFilter(req.userId) }
+    const postsWhere: Prisma.PostWhereInput = {
+      isPublic: true,
+      user: visibleUser,
+      OR: [
+        { title: { contains: searchQuery, mode: 'insensitive' } },
+        { description: { contains: searchQuery, mode: 'insensitive' } },
+        { category: { contains: searchQuery, mode: 'insensitive' } },
+        { tags: { contains: searchQuery.toLowerCase(), mode: 'insensitive' } },
+      ],
+    }
+    const usersWhere: Prisma.UserWhereInput = {
+      isActive: true,
+      ...visibleUser,
+      OR: [
+        { username: { contains: searchQuery, mode: 'insensitive' } },
+        { displayName: { contains: searchQuery, mode: 'insensitive' } },
+      ],
+    }
 
     let results: any = {
       posts: [],
@@ -25,16 +46,7 @@ export async function searchHandler(req: AuthRequest, res: Response) {
 
     if (type === 'posts' || type === 'all' || !type) {
       const posts = await prisma.post.findMany({
-        where: {
-          isPublic: true,
-          user: { isBanned: false },
-          OR: [
-            { title: { contains: searchQuery, mode: 'insensitive' } },
-            { description: { contains: searchQuery, mode: 'insensitive' } },
-            { category: { contains: searchQuery, mode: 'insensitive' } },
-            { tags: { contains: searchQuery.toLowerCase(), mode: 'insensitive' } },
-          ],
-        },
+        where: postsWhere,
         include: {
           user: {
             select: {
@@ -69,14 +81,7 @@ export async function searchHandler(req: AuthRequest, res: Response) {
 
     if (type === 'users' || type === 'all' || !type) {
       const users = await prisma.user.findMany({
-        where: {
-          isActive: true,
-          isBanned: false,
-          OR: [
-            { username: { contains: searchQuery, mode: 'insensitive' } },
-            { displayName: { contains: searchQuery, mode: 'insensitive' } },
-          ],
-        },
+        where: usersWhere,
         select: {
           id: true,
           username: true,
@@ -103,28 +108,8 @@ export async function searchHandler(req: AuthRequest, res: Response) {
     }
 
     const counts = {
-      posts: type === 'posts' ? await prisma.post.count({
-        where: {
-          isPublic: true,
-          user: { isBanned: false },
-          OR: [
-            { title: { contains: searchQuery, mode: 'insensitive' } },
-            { description: { contains: searchQuery, mode: 'insensitive' } },
-            { category: { contains: searchQuery, mode: 'insensitive' } },
-            { tags: { contains: searchQuery.toLowerCase(), mode: 'insensitive' } },
-          ],
-        },
-      }) : results.posts.length,
-      users: type === 'users' ? await prisma.user.count({
-        where: {
-          isActive: true,
-          isBanned: false,
-          OR: [
-            { username: { contains: searchQuery, mode: 'insensitive' } },
-            { displayName: { contains: searchQuery, mode: 'insensitive' } },
-          ],
-        },
-      }) : results.users.length,
+      posts: type === 'posts' ? await prisma.post.count({ where: postsWhere }) : results.posts.length,
+      users: type === 'users' ? await prisma.user.count({ where: usersWhere }) : results.users.length,
     }
 
     res.json({
@@ -159,12 +144,13 @@ export async function getTrendingHandler(req: AuthRequest, res: Response) {
       dateFilter = { gte: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000) }
     }
 
+    const where = {
+      isPublic: true,
+      user: { isBanned: false, ...visibleUserFilter(req.userId) },
+      ...(period !== 'all' && { createdAt: dateFilter }),
+    }
     const posts = await prisma.post.findMany({
-      where: {
-        isPublic: true,
-        user: { isBanned: false },
-        ...(period !== 'all' && { createdAt: dateFilter }),
-      },
+      where,
       include: {
         user: {
           select: {
@@ -191,13 +177,7 @@ export async function getTrendingHandler(req: AuthRequest, res: Response) {
       ],
     })
 
-    const total = await prisma.post.count({
-      where: {
-        isPublic: true,
-        user: { isBanned: false },
-        ...(period !== 'all' && { createdAt: dateFilter }),
-      },
-    })
+    const total = await prisma.post.count({ where })
 
     res.json({
       data: posts.map(post => transformPost(post)),

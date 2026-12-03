@@ -35,6 +35,8 @@ model User {
   comments             Comment[]
   followers            Follow[]       @relation("UserFollowers")
   following            Follow[]       @relation("UserFollowing")
+  blocks               UserBlock[]    @relation("UserBlocks")
+  blockedBy            UserBlock[]    @relation("UserBlockedBy")
   notifications        Notification[] @relation("NotificationRecipient")
   triggeredNotifications Notification[] @relation("NotificationActor")
   reports              Report[]       @relation("ReportCreator")
@@ -139,6 +141,19 @@ model Follow {
   @@index([createdAt])
 }
 
+model UserBlock {
+  blockerId String   @map("blocker_id")
+  blockedId String   @map("blocked_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  blocker User @relation("UserBlocks", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked User @relation("UserBlockedBy", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@id([blockerId, blockedId])
+  @@index([blockedId])
+  @@map("user_blocks")
+}
+
 model Like {
   id        String    @id @default(uuid())
   userId    String    @map("user_id")
@@ -177,6 +192,7 @@ model Comment {
   postId    String    @map("post_id")
   parentId  String?   @map("parent_id")
   content   String
+  imageUrl  String?   @map("image_url")
   createdAt DateTime  @default(now()) @map("created_at")
   updatedAt DateTime  @updatedAt @map("updated_at")
 

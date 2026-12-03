@@ -24,7 +24,7 @@ export interface Recipe {
   servings?: number
   prepTime?: number
   cookTime?: number
-  totalTime?: number
+  totalTime?: number | null
   difficulty?: 'easy' | 'medium' | 'hard'
   ingredients: RecipeIngredient[]
   instructions: RecipeInstruction[]

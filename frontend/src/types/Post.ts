@@ -23,5 +23,6 @@ export interface Post {
   ratingCount: number
   variationCount: number
   isVariation: boolean
+  pantryMatch?: { missingIngredient: string | null }
   recipe?: Recipe
 }

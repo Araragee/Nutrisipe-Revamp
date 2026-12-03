@@ -15,6 +15,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: []
+  cooked: []
 }>()
 
 const currentIndex = ref(0)
@@ -146,7 +147,7 @@ function handleVisibility() {
 
 function handleKey(e: KeyboardEvent) {
   if (!props.show) return
-  if (e.key === 'ArrowRight' || e.key === ' ') {
+  if (e.key === 'ArrowRight' || (e.key === ' ' && !(e.target instanceof HTMLButtonElement))) {
     e.preventDefault()
     next()
   } else if (e.key === 'ArrowLeft') {
@@ -198,7 +199,7 @@ onUnmounted(() => {
         </div>
         <div class="flex items-center gap-3">
           <span v-if="wakeLockActive" class="text-[10px] font-bold uppercase tracking-widest text-green-500 hidden sm:inline">● Screen on</span>
-          <button @click="close" class="w-10 h-10 rounded-full bg-background-secondary border border-border text-xl flex items-center justify-center hover:text-orange">✕</button>
+          <button aria-label="Close Cook Mode" @click="close" class="w-10 h-10 rounded-full bg-background-secondary border border-border text-xl flex items-center justify-center hover:text-orange">✕</button>
         </div>
       </header>
 
@@ -239,7 +240,7 @@ onUnmounted(() => {
       </div>
 
       <footer class="p-4 sm:p-6 md:p-8 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-border bg-surface/80">
-        <div class="max-w-3xl mx-auto flex items-center gap-4">
+        <div class="max-w-3xl mx-auto flex flex-wrap items-center gap-3">
           <button
             @click="prev"
             :disabled="isFirst"
@@ -255,6 +256,11 @@ onUnmounted(() => {
             @click="close"
             class="flex-1 h-14 rounded-2xl bg-green-500 text-white text-sm font-bold shadow-lg shadow-green-500/30 active:scale-95 transition-all"
           >✓ Done</button>
+          <button
+            v-if="isLast && total > 0"
+            @click="emit('cooked')"
+            class="w-full h-12 rounded-2xl bg-orange text-white text-sm font-bold sm:w-auto sm:flex-1"
+          >I made this</button>
         </div>
         <p class="text-text-dim text-[10px] text-center mt-3 hidden md:block">Use ← → arrows or Space · Esc to exit</p>
         <p class="text-text-dim text-[10px] text-center mt-3 md:hidden">Swipe to change step</p>

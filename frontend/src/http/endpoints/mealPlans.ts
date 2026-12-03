@@ -1,7 +1,9 @@
 import { httpClient } from '../client'
+import type { Post } from '@/types/Post'
 import type { ApiResponse } from '@/types/ApiResponse'
 
-export type MealSlot = 'breakfast' | 'lunch' | 'dinner' | 'snack'
+export const MEAL_SLOTS = ['breakfast', 'lunch', 'dinner', 'snack'] as const
+export type MealSlot = typeof MEAL_SLOTS[number]
 
 export interface MealPlan {
   id: string
@@ -13,7 +15,7 @@ export interface MealPlan {
   notes: string | null
   createdAt: string
   updatedAt: string
-  post: any
+  post: Post | null
 }
 
 export type GroceryCategory =
@@ -69,5 +71,6 @@ export const mealPlansApi = {
   grocery: (from?: string, to?: string) =>
     httpClient.get<ApiResponse<GroceryList>>('/meal-plans/grocery', {
       params: { from, to },
+      skipErrorToast: true,
     }),
 }

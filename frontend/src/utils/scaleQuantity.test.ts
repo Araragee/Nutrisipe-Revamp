@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { scaleQuantity } from './scaleQuantity'
+import { ingredientQuantity, scaleQuantity } from './scaleQuantity'
 
 describe('scaleQuantity', () => {
   describe('factor = 1 (no-op)', () => {
@@ -55,5 +55,18 @@ describe('scaleQuantity', () => {
       expect(scaleQuantity('1.5 cups', 2)).toBe('3 cups')
       expect(scaleQuantity('0.5 tsp', 3)).toBe('1 1/2 tsp')
     })
+  })
+})
+
+describe('ingredientQuantity', () => {
+  it('shows a separate unit and avoids repeating the unit in legacy quantities', () => {
+    expect(ingredientQuantity('200', 'g', 2)).toBe('400 g')
+    expect(ingredientQuantity('200g', 'g', 2)).toBe('400 g')
+    expect(ingredientQuantity('200', 'g')).toBe('200 g')
+  })
+
+  it('preserves a range and avoids substituting an approximate fraction', () => {
+    expect(ingredientQuantity('1 to 2', 'cups', 2)).toBe('1 to 2 cups')
+    expect(ingredientQuantity('.18', 'cup', 2)).toBe('0.36 cup')
   })
 })

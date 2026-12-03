@@ -2,6 +2,7 @@ import { Response, NextFunction } from 'express'
 import { prisma } from '../lib/prisma'
 import { AuthRequest } from '../middleware/auth'
 import { AppError } from '../middleware/errorHandler'
+import { blockUser, listBlockedUsers, lockRelationshipUsers, removeFollow, unblockUser } from '../services/blockService'
 import { createNotification } from '../services/notificationService'
 import { emitPostLiked, emitPostUnliked, emitPostSaved, emitPostUnsaved } from '../socket'
 
@@ -11,49 +12,38 @@ export async function followUserHandler(req: AuthRequest, res: Response, next: N
       throw new AppError(401, 'Unauthorized')
     }
 
+    const userId = req.userId
     const { userId: targetUserId } = req.params
 
     if (req.userId === targetUserId) {
       throw new AppError(400, 'Cannot follow yourself')
     }
 
-    const targetUser = await prisma.user.findUnique({
-      where: { id: targetUserId },
-    })
+    await prisma.$transaction(async tx => {
+      if (!(await lockRelationshipUsers(tx, userId, targetUserId))) throw new AppError(404, 'User not found')
+      const block = await tx.userBlock.findFirst({
+        where: { OR: [
+          { blockerId: userId, blockedId: targetUserId },
+          { blockerId: targetUserId, blockedId: userId },
+        ] },
+      })
+      if (block) throw new AppError(403, 'You cannot follow this user')
 
-    if (!targetUser) {
-      throw new AppError(404, 'User not found')
-    }
+      const existingFollow = await tx.follow.findUnique({
+        where: { followerId_followingId: { followerId: userId, followingId: targetUserId } },
+      })
+      if (existingFollow) throw new AppError(400, 'Already following this user')
 
-    const existingFollow = await prisma.follow.findUnique({
-      where: {
-        followerId_followingId: {
-          followerId: req.userId,
-          followingId: targetUserId,
-        },
-      },
-    })
-
-    if (existingFollow) {
-      throw new AppError(400, 'Already following this user')
-    }
-
-    await prisma.$transaction([
-      prisma.follow.create({
-        data: {
-          followerId: req.userId,
-          followingId: targetUserId,
-        },
-      }),
-      prisma.user.update({
+      await tx.follow.create({ data: { followerId: userId, followingId: targetUserId } })
+      await tx.user.update({
         where: { id: targetUserId },
         data: { followerCount: { increment: 1 } },
-      }),
-      prisma.user.update({
-        where: { id: req.userId },
+      })
+      await tx.user.update({
+        where: { id: userId },
         data: { followingCount: { increment: 1 } },
-      }),
-    ])
+      })
+    })
 
     await createNotification({
       userId: targetUserId,
@@ -76,44 +66,49 @@ export async function unfollowUserHandler(req: AuthRequest, res: Response, next:
       throw new AppError(401, 'Unauthorized')
     }
 
+    const userId = req.userId
     const { userId: targetUserId } = req.params
-
-    const existingFollow = await prisma.follow.findUnique({
-      where: {
-        followerId_followingId: {
-          followerId: req.userId,
-          followingId: targetUserId,
-        },
-      },
+    await prisma.$transaction(async tx => {
+      await lockRelationshipUsers(tx, userId, targetUserId)
+      if (!(await removeFollow(tx, userId, targetUserId))) {
+        throw new AppError(400, 'Not following this user')
+      }
     })
-
-    if (!existingFollow) {
-      throw new AppError(400, 'Not following this user')
-    }
-
-    await prisma.$transaction([
-      prisma.follow.delete({
-        where: {
-          followerId_followingId: {
-            followerId: req.userId,
-            followingId: targetUserId,
-          },
-        },
-      }),
-      prisma.user.update({
-        where: { id: targetUserId },
-        data: { followerCount: { decrement: 1 } },
-      }),
-      prisma.user.update({
-        where: { id: req.userId },
-        data: { followingCount: { decrement: 1 } },
-      }),
-    ])
 
     res.json({
       success: true,
       message: 'User unfollowed successfully',
     })
+  } catch (error) {
+    next(error)
+  }
+}
+
+export async function blockUserHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    if (!req.userId) throw new AppError(401, 'Unauthorized')
+    await blockUser(req.userId, req.params.userId)
+    res.json({ success: true })
+  } catch (error) {
+    next(error)
+  }
+}
+
+export async function unblockUserHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    if (!req.userId) throw new AppError(401, 'Unauthorized')
+    await unblockUser(req.userId, req.params.userId)
+    res.json({ success: true })
+  } catch (error) {
+    next(error)
+  }
+}
+
+export async function listBlockedUsersHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    if (!req.userId) throw new AppError(401, 'Unauthorized')
+    const data = await listBlockedUsers(req.userId)
+    res.json({ success: true, data })
   } catch (error) {
     next(error)
   }

@@ -17,13 +17,21 @@ export function useExploreSearch() {
   const postResults = ref<Post[] | null>(null)
   const userResults = ref<UserBasic[] | null>(null)
   const isSearching = ref(false)
+  const searchError = ref(false)
+  const resultsQuery = ref('')
+  const pantryPage = ref(1)
+  const pantryPageCount = ref(0)
+  let searchRequest = 0
 
   const hasResults = computed(
     () => postResults.value !== null || userResults.value !== null,
   )
-  const showingResultsHeader = computed(() => hasResults.value || isSearching.value)
+  const showingResultsHeader = computed(() => hasResults.value || isSearching.value || searchError.value)
 
   function clearResults() {
+    searchRequest++
+    isSearching.value = false
+    searchError.value = false
     postResults.value = null
     userResults.value = null
   }
@@ -40,37 +48,40 @@ export function useExploreSearch() {
     if (searchQuery.value.trim()) runSearch()
   }
 
-  async function runSearch() {
+  async function runSearch(page = 1) {
     const q = searchQuery.value.trim()
     if (!q) {
       clearResults()
       return
     }
 
+    const request = ++searchRequest
+    const type = searchType.value
+    resultsQuery.value = q
+    searchError.value = false
     isSearching.value = true
     try {
       const recipeFilters = difficulty.value ? { difficulty: difficulty.value } : {}
-      if (searchType.value === 'pantry') {
-        const { data } = await postsApi.search('', 1, 20, { ...recipeFilters, ingredients: q })
+      if (type === 'pantry' || type === 'recipes') {
+        const { data } = type === 'pantry'
+          ? await postsApi.search('', page, 20, { ...recipeFilters, ingredients: q })
+          : await postsApi.search(q, 1, 20, recipeFilters)
+        if (request !== searchRequest) return
         postResults.value = data.data
         userResults.value = []
-      } else if (searchType.value === 'recipes') {
-        const { data } = await postsApi.search(q, 1, 20, recipeFilters)
-        postResults.value = data.data
-        userResults.value = []
-      } else if (searchType.value === 'people') {
-        const { data } = await searchApi.search({ q, type: 'users', limit: 30 })
-        userResults.value = data.data.users ?? []
-        postResults.value = []
+        pantryPage.value = data.pagination.page
+        pantryPageCount.value = data.pagination.totalPages
       } else {
-        const { data } = await searchApi.search({ q, type: 'all', limit: 20 })
+        const { data } = await searchApi.search({ q, type: type === 'people' ? 'users' : 'all', limit: type === 'people' ? 30 : 20 })
+        if (request !== searchRequest) return
         postResults.value = data.data.posts ?? []
         userResults.value = data.data.users ?? []
       }
     } catch (error) {
+      if (request === searchRequest) searchError.value = true
       logger.error('Search error:', error)
     } finally {
-      isSearching.value = false
+      if (request === searchRequest) isSearching.value = false
     }
   }
 
@@ -97,6 +108,10 @@ export function useExploreSearch() {
     postResults,
     userResults,
     isSearching,
+    searchError,
+    resultsQuery,
+    pantryPage,
+    pantryPageCount,
     hasResults,
     showingResultsHeader,
     runSearch,

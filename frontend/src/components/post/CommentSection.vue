@@ -22,6 +22,12 @@ const isLoading = ref(false)
 const newCommentText = ref('')
 const isSubmitting = ref(false)
 
+function prependComment(comment: Comment) {
+  comments.value = [comment, ...comments.value.filter(item => item.id !== comment.id)]
+}
+
+defineExpose({ prependComment })
+
 const canComment = computed(() => newCommentText.value.trim().length > 0)
 
 async function loadComments() {
@@ -29,7 +35,8 @@ async function loadComments() {
   isLoading.value = true
   try {
     const response = await commentsApi.getByPost(props.postId, 1, 20)
-    comments.value = response.data.data
+    const loadedIds = new Set(response.data.data.map(comment => comment.id))
+    comments.value = [...comments.value.filter(comment => !loadedIds.has(comment.id)), ...response.data.data]
   } catch (error) {
     logger.error('Failed to load comments:', error)
   } finally {
@@ -46,7 +53,7 @@ async function handleSubmitComment() {
       postId: props.postId,
       content: newCommentText.value.trim(),
     })
-    comments.value.unshift(response.data.data)
+    prependComment(response.data.data)
     newCommentText.value = ''
   } catch (error) {
     logger.error('Failed to create comment:', error)

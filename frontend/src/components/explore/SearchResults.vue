@@ -14,24 +14,37 @@ const props = withDefaults(
     posts?: Post[] | null
     users?: UserBasic[] | null
     loading?: boolean
+    failed?: boolean
+    page?: number
+    pageCount?: number
     currentUserId?: string
   }>(),
   {
     posts: null,
     users: null,
     loading: false,
+    failed: false,
+    page: 1,
+    pageCount: 0,
     currentUserId: undefined,
   },
 )
 
 defineEmits<{
   clear: []
+  retry: []
+  page: [page: number]
   'open-post': [postId: string]
 }>()
 
 const isEmpty = computed(
   () => (props.posts?.length ?? 0) === 0 && (props.users?.length ?? 0) === 0,
 )
+
+const pantryGroups = computed(() => [
+  { title: 'Ready to cook', posts: props.posts?.filter(post => post.pantryMatch?.missingIngredient === null) ?? [] },
+  { title: 'Missing one ingredient', posts: props.posts?.filter(post => !!post.pantryMatch?.missingIngredient) ?? [] },
+])
 </script>
 
 <template>
@@ -49,6 +62,11 @@ const isEmpty = computed(
 
     <div v-if="loading" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
       <div v-for="i in 4" :key="i" class="h-64 bg-background-secondary rounded-card animate-pulse"></div>
+    </div>
+
+    <div v-else-if="failed" class="rounded-card border border-border bg-surface p-6 text-center">
+      <p role="alert">Couldn’t load search results.</p>
+      <button type="button" class="mt-2 font-bold text-orange" @click="$emit('retry')">Try again</button>
     </div>
 
     <template v-else>
@@ -79,7 +97,26 @@ const isEmpty = computed(
         </div>
       </div>
 
-      <div v-if="posts && posts.length > 0">
+      <template v-if="searchType === 'pantry'">
+        <section v-for="group in pantryGroups.filter(group => group.posts.length)" :key="group.title" class="mb-8">
+          <h3 class="mb-4 font-montserrat text-lg font-bold">{{ group.title }}</h3>
+          <div class="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 sm:gap-6">
+            <div v-for="post in group.posts" :key="post.id">
+              <PinCard :post="post" @click="$emit('open-post', $event)" />
+              <p v-if="post.pantryMatch?.missingIngredient" class="mt-2 text-sm font-semibold text-text">
+                Missing {{ post.pantryMatch.missingIngredient }}
+              </p>
+            </div>
+          </div>
+        </section>
+        <nav v-if="pageCount > 1" aria-label="Pantry result pages" class="flex justify-center items-center gap-4 text-sm">
+          <button type="button" class="font-bold text-orange disabled:opacity-40" :disabled="page <= 1" @click="$emit('page', page - 1)">Previous</button>
+          <span>{{ page }} of {{ pageCount }}</span>
+          <button type="button" class="font-bold text-orange disabled:opacity-40" :disabled="page >= pageCount" @click="$emit('page', page + 1)">Next</button>
+        </nav>
+      </template>
+
+      <div v-else-if="posts && posts.length > 0">
         <h3
           v-if="searchType === 'all' && (users?.length ?? 0) > 0"
           class="font-montserrat font-extrabold text-base text-text-dim uppercase tracking-widest mb-4"
@@ -98,7 +135,7 @@ const isEmpty = computed(
         v-if="isEmpty"
         class="text-center py-12 bg-background-secondary rounded-3xl border-1.5 border-dashed border-border"
       >
-        <p class="text-text-dim">No results found for "{{ query }}".</p>
+        <p class="text-text-dim">{{ searchType === 'pantry' ? 'No recipes matched. Try adding more ingredients or using their full names.' : `No results found for “${query}”.` }}</p>
       </div>
     </template>
   </div>

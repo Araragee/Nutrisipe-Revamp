@@ -19,6 +19,8 @@ const RANGE_OPTS = [
 const selectedRange = ref<(typeof RANGE_OPTS)[number]>(RANGE_OPTS[0])
 const grocery = ref<GroceryList | null>(null)
 const isLoading = ref(false)
+const loadFailed = ref(false)
+let requestId = 0
 const checked = ref<Set<string>>(new Set())
 
 const CHECKED_KEY = 'nutrisipe-grocery-checked'
@@ -52,19 +54,23 @@ function clearChecked() {
 
 async function load() {
   if (!authStore.user) return
+  const id = ++requestId
   isLoading.value = true
+  loadFailed.value = false
+  grocery.value = null
   try {
     const today = new Date()
     today.setHours(0, 0, 0, 0)
     const end = new Date(today)
-    end.setDate(end.getDate() + selectedRange.value.days)
+    end.setDate(end.getDate() + selectedRange.value.days - 1)
     end.setHours(23, 59, 59, 999)
     const response = await mealPlansApi.grocery(toLocalIsoDate(today), toLocalIsoDate(end))
-    grocery.value = response.data.data
+    if (id === requestId) grocery.value = response.data.data
   } catch (error) {
+    if (id === requestId) loadFailed.value = true
     logger.error('Failed to load grocery list:', error)
   } finally {
-    isLoading.value = false
+    if (id === requestId) isLoading.value = false
   }
 }
 
@@ -163,12 +169,17 @@ onMounted(() => {
 
       <div v-if="isLoading" class="text-center py-12 text-text-dim text-sm">Crunching ingredients…</div>
 
+      <div v-else-if="loadFailed" class="text-center py-16 bg-surface rounded-card border border-border">
+        <p role="alert" class="font-bold mb-4">Couldn’t load your shopping list.</p>
+        <button type="button" class="btn-primary px-6" @click="load">Try again</button>
+      </div>
+
       <div v-else-if="!grocery || grocery.items.length === 0" class="text-center py-20 bg-surface rounded-card border-1.5 border-dashed border-border shadow-card">
         <div class="w-16 h-16 rounded-card bg-orange-soft text-orange flex items-center justify-center mx-auto mb-4">
           <BaseIcons name="shopping-cart" size="xl" />
         </div>
         <h3 class="font-montserrat font-extrabold text-xl mb-2">Empty list</h3>
-        <p class="text-text-dim mb-6 max-w-sm mx-auto">Add recipes to your meal plan to fill this up.</p>
+        <p class="text-text-dim mb-6 max-w-sm mx-auto">{{ grocery?.planCount ? 'The meals in this range have no listed ingredients.' : 'Add recipes to your meal plan to fill this up.' }}</p>
         <RouterLink to="/plan" class="btn-primary px-8 inline-flex shadow-[0_6px_24px_var(--orange-glow)] hover:shadow-[0_12px_32px_var(--orange-glow)] hover:-translate-y-0.5 transition-[transform,box-shadow,background-color] duration-200 active:scale-[0.96]">Open Meal Plan →</RouterLink>
       </div>
 

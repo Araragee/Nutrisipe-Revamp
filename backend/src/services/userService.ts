@@ -267,6 +267,7 @@ export async function scheduleAccountDeletion(userId: string) {
     data: {
       deletionScheduledAt: scheduledAt,
       isActive: false,
+      tokenVersion: { increment: 1 },
     },
   })
   return { scheduledAt }
@@ -356,12 +357,21 @@ export async function getSuggestedUsers(userId: string, limit: number = 10) {
   return suggestedUsers.slice(0, limit)
 }
 
-export async function getSavedPosts(userId: string, page: number, limit: number) {
+export async function getSavedPosts(userId: string, page: number, limit: number, recipeQuery?: string) {
   const skip = (page - 1) * limit
+
+  const where = {
+    userId,
+    post: recipeQuery === undefined ? undefined : {
+      recipe: { isNot: null },
+      title: recipeQuery ? { contains: recipeQuery, mode: 'insensitive' as const } : undefined,
+      OR: [{ userId }, { isPublic: true, user: { isBanned: false } }],
+    },
+  }
 
   const [saves, total] = await Promise.all([
     prisma.save.findMany({
-      where: { userId },
+      where,
       include: {
         post: {
           include: {
@@ -373,6 +383,7 @@ export async function getSavedPosts(userId: string, page: number, limit: number)
                 avatarUrl: true,
               },
             },
+            recipe: recipeQuery !== undefined,
             _count: {
               select: {
                 likes: true,
@@ -385,9 +396,9 @@ export async function getSavedPosts(userId: string, page: number, limit: number)
       },
       skip,
       take: limit,
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     }),
-    prisma.save.count({ where: { userId } }),
+    prisma.save.count({ where }),
   ])
 
   const posts = saves.map(save => ({

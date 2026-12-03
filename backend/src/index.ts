@@ -110,6 +110,7 @@ app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() })
 })
 
+if (env.STORAGE_MOCK) app.use('/uploads/images', express.static(path.resolve(env.UPLOAD_DIR, 'images'), { index: false }))
 app.use('/api/auth', authLimiter, authRoutes)
 app.use('/api/posts', postsRoutes)
 app.use('/api/users', usersRoutes)

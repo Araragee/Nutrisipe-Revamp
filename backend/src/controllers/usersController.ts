@@ -2,7 +2,7 @@ import { Response, NextFunction } from 'express'
 import { z } from 'zod'
 import * as userService from '../services/userService'
 import * as recommendationService from '../services/recommendationService'
-import { AuthRequest } from '../middleware/auth'
+import { AuthRequest, clearAuthCookie } from '../middleware/auth'
 import { AppError } from '../middleware/errorHandler'
 import { parsePagination } from '../utils/pagination'
 
@@ -78,6 +78,7 @@ export async function deleteMeHandler(req: AuthRequest, res: Response, next: Nex
   try {
     if (!req.userId) throw new AppError(401, 'Unauthorized')
     const result = await userService.scheduleAccountDeletion(req.userId)
+    clearAuthCookie(res)
     res.json({
       success: true,
       message: `Account scheduled for deletion on ${result.scheduledAt.toISOString()}`,
@@ -136,7 +137,7 @@ export async function getSuggestionsHandler(req: AuthRequest, res: Response, nex
 const updateProfileSchema = z.object({
   displayName: z.string().min(1).max(100).optional(),
   bio: z.string().max(500).optional(),
-  avatarUrl: z.string().url().optional().or(z.literal('')),
+  avatarUrl: z.string().url().or(z.string().regex(/^\/uploads\/images\/[\w-]+\.\w+$/)).optional().or(z.literal('')),
 })
 
 export async function updateProfileHandler(req: AuthRequest, res: Response, next: NextFunction) {
@@ -197,7 +198,10 @@ export async function getSavedPostsHandler(req: AuthRequest, res: Response, next
       await userService.assertPrivacyAllowed(id, req.userId, 'showSaved')
     }
 
-    const result = await userService.getSavedPosts(id, page, limit)
+    const recipeQuery = id === req.userId && typeof req.query.recipeQuery === 'string'
+      ? req.query.recipeQuery.trim().slice(0, 255)
+      : undefined
+    const result = await userService.getSavedPosts(id, page, limit, recipeQuery)
 
     res.json({
       success: true,

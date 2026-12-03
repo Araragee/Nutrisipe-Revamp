@@ -5,6 +5,7 @@ export interface Comment {
   userId: string
   postId: string
   content: string
+  imageUrl?: string | null
   parentId?: string | null
   createdAt: string
   updatedAt: string

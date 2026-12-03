@@ -1,3 +1,4 @@
+import type { Post } from '@/types/Post'
 import { httpClient } from '../client'
 import type { User, UserBasic } from '@/types/User'
 import type { Activity } from '@/types/Activity'
@@ -39,9 +40,9 @@ export const usersApi = {
   updateProfile: (data: { displayName?: string; bio?: string; avatarUrl?: string }) =>
     httpClient.put<ApiResponse<User>>('/users/profile', data),
 
-  getSavedPosts: (id: string, page = 1, limit = 20) =>
-    httpClient.get<PaginatedResponse<any>>(`/users/${id}/saved`, {
-      params: { page, limit },
+  getSavedPosts: (id: string, page = 1, limit = 20, recipeQuery?: string) =>
+    httpClient.get<PaginatedResponse<Post>>(`/users/${id}/saved`, {
+      params: { page, limit, recipeQuery },
     }),
 
   getLikedPosts: (id: string, page = 1, limit = 20) =>

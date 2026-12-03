@@ -16,7 +16,7 @@ import { useConfirm } from '@/composables/useConfirm'
 
 interface IngredientRow {
   name: string
-  quantity: string
+  quantity: number | ''
   ingredient: Ingredient | null
 }
 
@@ -57,7 +57,7 @@ const onClearIngredient = (i: number) => {
 const nutritionRows = computed<NutritionRow[]>(() =>
   form.value.ingredients.map(r => ({
     ingredient: r.ingredient,
-    amount: r.quantity,
+    amount: String(r.quantity),
     isCustom: !r.ingredient,
   })),
 )
@@ -81,6 +81,13 @@ async function handleSubmit() {
     return
   }
 
+  const totalTime = form.value.time === '' ? undefined : Number(form.value.time)
+  if (totalTime !== undefined && (!Number.isInteger(totalTime) || totalTime < 0 || totalTime > 2147483647)) {
+    uiStore.showToast('Enter the total time in whole minutes', 'error')
+    step.value = 0
+    return
+  }
+
   isSubmitting.value = true
   try {
     const postData = {
@@ -92,8 +99,10 @@ async function handleSubmit() {
       isPublic: form.value.isPublic,
       recipe: {
         servings: parseInt(form.value.servings) || undefined,
-        totalTime: parseInt(form.value.time) || undefined,
-        ingredients: form.value.ingredients.filter(i => i.name && i.quantity),
+        totalTime,
+        ingredients: form.value.ingredients
+          .filter(i => i.name.trim() && i.quantity !== '')
+          .map(i => ({ name: i.name.trim(), quantity: String(i.quantity), unit: 'g' })),
         instructions: form.value.steps.filter(s => s.text).map((s, idx) => ({ step: idx + 1, text: s.text })),
         nutrition: {
           calories: parseInt(form.value.cals) || 0,
@@ -104,7 +113,7 @@ async function handleSubmit() {
       }
     }
 
-    const response = await postsApi.create(postData as any)
+    const response = await postsApi.create(postData)
     const feedStore = useFeedStore()
     if (response.data?.data) {
       feedStore.addPost(response.data.data)
@@ -187,8 +196,8 @@ async function requestClose() {
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label class="text-[11px] font-bold text-text-dim uppercase tracking-wider mb-2 block">Cook time (min)</label>
-                  <input v-model="form.time" type="number" class="w-full bg-background-secondary border-1.5 border-border rounded-xl p-4 text-[15px] outline-none focus:border-orange" placeholder="e.g. 25" />
+                  <label class="text-[11px] font-bold text-text-dim uppercase tracking-wider mb-2 block">Total time (min)</label>
+                  <input v-model="form.time" type="number" min="0" class="w-full bg-background-secondary border-1.5 border-border rounded-xl p-4 text-[15px] outline-none focus:border-orange" placeholder="e.g. 25" />
                 </div>
                 <div>
                   <label class="text-[11px] font-bold text-text-dim uppercase tracking-wider mb-2 block">Servings</label>

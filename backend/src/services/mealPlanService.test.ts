@@ -5,7 +5,8 @@ jest.mock('../utils/modelTransformer', () => ({
   transformPost: jest.fn((p: any) => p),
 }))
 
-import { classify } from './mealPlanService'
+import { classify, getGroceryList } from './mealPlanService'
+import { prisma } from '../lib/prisma'
 
 describe('classify', () => {
   describe('produce', () => {
@@ -93,5 +94,30 @@ describe('classify', () => {
       expect(classify('xyzzy unknown ingredient')).toBe('other')
       expect(classify('')).toBe('other')
     })
+  })
+})
+
+describe('getGroceryList', () => {
+  it('scales separate and embedded units together without rounding each contribution', async () => {
+    const ingredients = [
+      { name: 'Chicken', quantity: '200', unit: 'g' },
+      { name: 'chicken', quantity: '25 g', unit: 'g' },
+      ...Array.from({ length: 3 }, () => ({ name: 'Milk', quantity: '1/3 cup' })),
+      { name: 'Pepper', quantity: 'to taste' },
+      { name: 'Salt', quantity: '' },
+    ]
+    jest.mocked(prisma.mealPlan.findMany).mockResolvedValue([{
+      servings: 4,
+      postId: 'recipe',
+      post: { recipe: { servings: 2, ingredients: JSON.stringify(ingredients) } },
+    }] as any)
+
+    const { items } = await getGroceryList('cook', new Date(), new Date())
+    expect(items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'Chicken', total: '450', unit: 'g' }),
+      expect.objectContaining({ name: 'Milk', total: '2', unit: 'cup' }),
+      expect.objectContaining({ name: 'Pepper', total: null, raw: ['to taste'] }),
+      expect.objectContaining({ name: 'Salt', total: null }),
+    ]))
   })
 })

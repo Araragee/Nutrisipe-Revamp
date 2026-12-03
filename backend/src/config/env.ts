@@ -24,6 +24,8 @@ export const env = {
   SUPABASE_URL: isPlaceholderUrl ? 'https://placeholder.supabase.co' : rawSupabaseUrl,
   SUPABASE_SERVICE_KEY: isPlaceholderKey ? 'placeholder-key' : rawSupabaseServiceKey,
   SUPABASE_BUCKET: process.env.SUPABASE_BUCKET || 'uploads',
+  // ponytail: no Supabase creds -> images land on local disk under UPLOAD_DIR, served at /uploads
+  STORAGE_MOCK: isPlaceholderUrl || isPlaceholderKey,
   COOKIE_SECURE: process.env.COOKIE_SECURE === 'true' || (process.env.COOKIE_SECURE === undefined && process.env.NODE_ENV === 'production'),
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',
   COOKIE_SAMESITE: (process.env.COOKIE_SAMESITE as 'lax' | 'none' | 'strict') || 'lax',
@@ -33,7 +35,7 @@ if (isPlaceholderUrl || isPlaceholderKey) {
   if (env.NODE_ENV === 'production' && process.env.RENDER === 'true') {
     throw new Error('SUPABASE_URL and SUPABASE_SERVICE_KEY environment variables must be set in production on Render')
   }
-  console.warn('[env] WARNING: placeholder/missing SUPABASE configuration — storage uploads will fail.')
+  console.warn('[env] WARNING: placeholder/missing SUPABASE configuration — images are stored on local disk (mock storage).')
 }
 
 if (!env.DATABASE_URL) {

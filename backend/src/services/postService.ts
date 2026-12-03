@@ -1,6 +1,10 @@
+import type { Prisma } from '@prisma/client'
+import { createPantryMatcher } from './pantryMatch'
 import { prisma } from '../lib/prisma'
 import { AppError } from '../middleware/errorHandler'
 import { transformPost } from '../utils/modelTransformer'
+import { visibleUserFilter } from './blockService'
+import { resolveNutrition } from './recipeNutrition'
 
 interface PreferenceFilters {
   positive: string[]
@@ -76,15 +80,18 @@ interface CreatePostData {
     servings?: number
     prepTime?: number
     cookTime?: number
+    totalTime?: number | null
     difficulty?: string
     ingredients: any
     instructions: any
     nutrition?: any
+    nutritionMode?: 'auto' | 'custom'
   }
 }
 
 export async function getFollowingFeed(userId: string, page: number = 1, limit: number = 20) {
   const skip = (page - 1) * limit
+  const visibleAuthor = { isBanned: false, ...visibleUserFilter(userId) }
 
   const followedUsers = await prisma.follow.findMany({
     where: { followerId: userId },
@@ -109,7 +116,7 @@ export async function getFollowingFeed(userId: string, page: number = 1, limit: 
     where: {
       userId: { in: followedUserIds },
       isPublic: true,
-      user: { isBanned: false },
+      user: visibleAuthor,
     },
     take: limit,
     skip,
@@ -161,7 +168,7 @@ export async function getFollowingFeed(userId: string, page: number = 1, limit: 
     where: {
       userId: { in: followedUserIds },
       isPublic: true,
-      user: { isBanned: false },
+      user: visibleAuthor,
     },
   })
 
@@ -274,7 +281,7 @@ export async function getFeed(userId: string, page: number = 1, limit: number = 
     },
   } as const
 
-  const notBanned = { user: { is: { isBanned: false } } }
+  const visibleAuthor = { user: { isBanned: false, ...visibleUserFilter(userId) } }
 
   let followedPosts: any[] = []
   if (followedUserIds.length > 0) {
@@ -283,7 +290,7 @@ export async function getFeed(userId: string, page: number = 1, limit: number = 
         userId: { in: followedUserIds },
         isPublic: true,
         ...(allergyFilter ?? {}),
-        ...notBanned,
+        ...visibleAuthor,
       },
       take: followedQuota,
       skip: Math.floor(skip * 0.6),
@@ -306,7 +313,7 @@ export async function getFeed(userId: string, page: number = 1, limit: number = 
         id: { notIn: excludeIds },
         ...(tagFilter ?? {}),
         ...(allergyFilter ?? {}),
-        ...notBanned,
+        ...visibleAuthor,
       },
       take: preferenceQuota,
       skip: Math.floor(skip * 0.25),
@@ -328,7 +335,7 @@ export async function getFeed(userId: string, page: number = 1, limit: number = 
         createdAt: { gte: sevenDaysAgo },
         id: { notIn: [...excludeIds, ...preferencePosts.map(p => p.id)] },
         ...(allergyFilter ?? {}),
-        ...notBanned,
+        ...visibleAuthor,
       },
       take: fillNeeded,
       skip: Math.floor(skip * 0.15),
@@ -378,14 +385,14 @@ export async function getFeed(userId: string, page: number = 1, limit: number = 
 
   const [followedTotal, popularTotal] = await Promise.all([
     followedUserIds.length > 0
-      ? prisma.post.count({ where: { userId: { in: followedUserIds }, isPublic: true, ...notBanned } })
+      ? prisma.post.count({ where: { userId: { in: followedUserIds }, isPublic: true, ...visibleAuthor } })
       : Promise.resolve(0),
     prisma.post.count({
       where: {
         isPublic: true,
         createdAt: { gte: sevenDaysAgoForCount },
         NOT: { userId: { in: followedUserIds } },
-        ...notBanned,
+        ...visibleAuthor,
       },
     }),
   ])
@@ -404,7 +411,7 @@ export async function getFeed(userId: string, page: number = 1, limit: number = 
 
 export async function getPostById(postId: string, userId?: string) {
   const post = await prisma.post.findUnique({
-    where: { id: postId },
+    where: { id: postId, ...(userId && { user: visibleUserFilter(userId) }) },
     include: {
       user: {
         select: {
@@ -546,6 +553,7 @@ export async function getPostsByUser(targetUserId: string, currentUserId: string
 
 export async function createPost(userId: string, data: CreatePostData) {
   const { recipe, ...postData } = data
+  if (recipe) recipe.nutrition = await resolveNutrition(recipe)
 
   const post = await prisma.post.create({
     data: {
@@ -561,6 +569,7 @@ export async function createPost(userId: string, data: CreatePostData) {
           servings: recipe.servings,
           prepTime: recipe.prepTime,
           cookTime: recipe.cookTime,
+          totalTime: recipe.totalTime,
           difficulty: recipe.difficulty,
           ingredients: JSON.stringify(recipe.ingredients || []),
           instructions: JSON.stringify(recipe.instructions || []),
@@ -599,6 +608,7 @@ export async function updatePost(postId: string, userId: string, data: Partial<C
   }
 
   const { recipe, ...postData } = data
+  if (recipe && (recipe.nutrition || recipe.nutritionMode)) recipe.nutrition = await resolveNutrition(recipe)
 
   const updatedPost = await prisma.post.update({
     where: { id: postId },
@@ -610,6 +620,7 @@ export async function updatePost(postId: string, userId: string, data: Partial<C
             servings: recipe.servings,
             prepTime: recipe.prepTime,
             cookTime: recipe.cookTime,
+            totalTime: recipe.totalTime,
             difficulty: recipe.difficulty,
             ingredients: JSON.stringify(recipe.ingredients || []),
             instructions: JSON.stringify(recipe.instructions || []),
@@ -619,6 +630,7 @@ export async function updatePost(postId: string, userId: string, data: Partial<C
             servings: recipe.servings,
             prepTime: recipe.prepTime,
             cookTime: recipe.cookTime,
+            totalTime: recipe.totalTime,
             difficulty: recipe.difficulty,
             ingredients: recipe.ingredients ? JSON.stringify(recipe.ingredients) : undefined,
             instructions: recipe.instructions ? JSON.stringify(recipe.instructions) : undefined,
@@ -663,6 +675,40 @@ export async function deletePost(postId: string, userId: string) {
   return { success: true }
 }
 
+async function searchPantry(
+  where: Prisma.PostWhereInput,
+  orderBy: Prisma.PostOrderByWithRelationInput[],
+  pantry: string[],
+) {
+  const catalog = await prisma.ingredient.findMany({ select: { food_item: true, alt_name: true } })
+  const matchPantry = createPantryMatcher(pantry, catalog)
+  const ready: { id: string; missingIngredient: null }[] = []
+  const missingOne: { id: string; missingIngredient: string }[] = []
+  const batchSize = 200
+  let cursor: string | undefined
+
+  while (true) {
+    const batch = await prisma.post.findMany({
+      where,
+      orderBy,
+      take: batchSize,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      select: { id: true, recipe: { select: { ingredients: true } } },
+    })
+    for (const post of batch) {
+      const match = post.recipe && matchPantry(post.recipe.ingredients)
+      if (!match) continue
+      const { missingIngredient } = match
+      if (missingIngredient === null) ready.push({ id: post.id, missingIngredient })
+      else missingOne.push({ id: post.id, missingIngredient })
+    }
+    if (batch.length < batchSize) break
+    cursor = batch[batch.length - 1].id
+  }
+
+  return [...ready, ...missingOne]
+}
+
 export async function searchPosts(
   query: string,
   userId?: string,
@@ -673,9 +719,9 @@ export async function searchPosts(
 ) {
   const skip = (page - 1) * limit
 
-  const where: any = {
+  const where: Prisma.PostWhereInput = {
     isPublic: true,
-    user: { isBanned: false },
+    user: { isBanned: false, ...visibleUserFilter(userId) },
   }
 
   if (query) {
@@ -690,40 +736,46 @@ export async function searchPosts(
     where.category = category
   }
 
-  // "Cook with what I have": recipe must contain every listed ingredient.
-  // TODO: substring match on the JSON text column; move to a normalized ingredient table if ranking by partial match is needed.
-  const recipeAnd: any[] = (filters.ingredients ?? []).map((term) => ({
-    ingredients: { contains: term, mode: 'insensitive' },
-  }))
-  if (filters.difficulty) recipeAnd.push({ difficulty: { equals: filters.difficulty, mode: 'insensitive' } })
-  if (recipeAnd.length) where.recipe = { is: { AND: recipeAnd } }
+  const difficulty = filters.difficulty
+    ? { equals: filters.difficulty, mode: 'insensitive' as const }
+    : undefined
+  const pantry = filters.ingredients?.length ? filters.ingredients : null
+  if (difficulty) where.recipe = { is: { difficulty } }
+  else if (pantry) where.recipe = { isNot: null }
 
-  const [posts, total] = await Promise.all([
-    prisma.post.findMany({
-      where,
-      take: limit,
-      skip,
-      orderBy: { createdAt: 'desc' },
-      include: {
-        user: {
-          select: {
-            id: true,
-            username: true,
-            displayName: true,
-            avatarUrl: true,
-          },
-        },
-        recipe: true,
-      },
-    }),
-    prisma.post.count({ where }),
-  ])
+  const orderBy = [{ createdAt: 'desc' }, { id: 'desc' }] satisfies Prisma.PostOrderByWithRelationInput[]
+  const include = {
+    user: { select: { id: true, username: true, displayName: true, avatarUrl: true } },
+    recipe: true,
+  } satisfies Prisma.PostInclude
+
+  const pantryMatches = pantry ? await searchPantry(where, orderBy, pantry) : null
+  const pantryPage = pantryMatches?.slice(skip, skip + limit)
+  const [posts, total] = pantryPage && pantryMatches
+    ? [
+        pantryPage.length
+          ? await prisma.post.findMany({ where: { ...where, id: { in: pantryPage.map(match => match.id) } }, include })
+          : [],
+        pantryMatches.length,
+      ] as const
+    : await Promise.all([
+        prisma.post.findMany({ where, take: limit, skip, orderBy, include }),
+        prisma.post.count({ where }),
+      ])
+
+  const postsById = new Map(posts.map(post => [post.id, post]))
+  const orderedPosts = pantryPage
+    ? pantryPage.flatMap(match => {
+        const post = postsById.get(match.id)
+        return post ? [{ ...post, pantryMatch: { missingIngredient: match.missingIngredient } }] : []
+      })
+    : posts
 
   let likedPostIds = new Set<string>()
   let savedPostIds = new Set<string>()
 
   if (userId) {
-    const postIds = posts.map((p) => p.id)
+    const postIds = orderedPosts.map((p) => p.id)
     const [likes, saves] = await Promise.all([
       prisma.like.findMany({
         where: { userId, postId: { in: postIds } },
@@ -739,8 +791,9 @@ export async function searchPosts(
   }
 
   return {
-    posts: posts.map((post) => ({
+    posts: orderedPosts.map((post) => ({
       ...transformPost(post),
+      ...('pantryMatch' in post ? { pantryMatch: post.pantryMatch } : {}),
       isLiked: likedPostIds.has(post.id),
       isSaved: savedPostIds.has(post.id),
     })),
@@ -844,6 +897,7 @@ export async function getPostsByTag(tag: string, userId?: string, page: number =
 
 export async function getRecommendations(userId: string, page: number = 1, limit: number = 20) {
   const skip = (page - 1) * limit
+  const visibleAuthor = { isBanned: false, ...visibleUserFilter(userId) }
 
   const preferences = await prisma.userPreference.findUnique({
     where: { userId },
@@ -857,7 +911,7 @@ export async function getRecommendations(userId: string, page: number = 1, limit
     where: {
       isPublic: true,
       NOT: { userId },
-      user: { isBanned: false },
+      user: visibleAuthor,
     },
     select: {
       id: true,
@@ -908,7 +962,7 @@ export async function getRecommendations(userId: string, page: number = 1, limit
 
   const topPostIds = sortedPosts.map((p) => p.id)
   const posts = await prisma.post.findMany({
-    where: { id: { in: topPostIds } },
+    where: { id: { in: topPostIds }, user: visibleAuthor },
     include: {
       user: {
         select: {

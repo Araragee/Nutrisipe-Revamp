@@ -33,6 +33,7 @@ const formData = ref({
     servings: 0,
     prepTime: 0,
     cookTime: 0,
+    totalTime: '' as number | '',
     ingredients: [] as { name: string; quantity: string }[],
     instructions: [] as { step: number; text: string }[],
     nutrition: {
@@ -71,6 +72,7 @@ async function loadPost() {
         servings: p.recipe?.servings || 0,
         prepTime: p.recipe?.prepTime || 0,
         cookTime: p.recipe?.cookTime || 0,
+        totalTime: p.recipe?.totalTime ?? '',
         ingredients: p.recipe?.ingredients ? [...p.recipe.ingredients] : [{ name: '', quantity: '' }],
         instructions: p.recipe?.instructions ? [...p.recipe.instructions] : [{ step: 1, text: '' }],
         nutrition: {
@@ -181,6 +183,7 @@ async function handleUpdate() {
       ...formData.value,
       recipe: {
         ...formData.value.recipe,
+        totalTime: formData.value.recipe.totalTime === '' ? null : formData.value.recipe.totalTime,
         ingredients: formData.value.recipe.ingredients.filter(i => i.name && i.quantity),
         instructions: formData.value.recipe.instructions.filter(s => s.text)
       }
@@ -228,7 +231,7 @@ function attemptSave() {
 </script>
 
 <template>
-  <div class="recipe-edit-view min-h-screen bg-background antialiased pb-28">
+  <div class="recipe-edit-view min-h-screen bg-background antialiased pb-40 md:pb-28">
     <div class="max-w-3xl mx-auto px-5 sm:px-6 pt-5 md:pt-12">
       <button @click="goBack()" class="mb-7 inline-flex items-center gap-2 h-9 text-text-dim font-montserrat font-bold text-xs uppercase tracking-widest transition-colors duration-200 ease-out hover:text-orange">
         <BaseIcons name="arrow-left" size="sm" /> Back to recipe
@@ -289,6 +292,11 @@ function attemptSave() {
                      <label for="rCook" class="edit-label">Cook Time (min)</label>
                      <input id="rCook" v-model.number="formData.recipe.cookTime" type="number" min="0" class="edit-input font-medium tabular-nums" placeholder="0" />
                   </div>
+               </div>
+
+               <div class="space-y-2">
+                  <label for="rTotal" class="edit-label">Total Time (min)</label>
+                  <input id="rTotal" v-model.number="formData.recipe.totalTime" type="number" min="0" class="edit-input font-medium tabular-nums" placeholder="Use prep + cook time" />
                </div>
 
                <div class="space-y-2">
@@ -418,7 +426,7 @@ function attemptSave() {
       </div>
     </div>
 
-    <div v-if="!isLoading && post" class="fixed bottom-0 inset-x-0 z-30 border-t border-border bg-surface/90 backdrop-blur-md">
+    <div v-if="!isLoading && post" class="fixed bottom-[5.25rem] inset-x-0 z-30 border-t border-border bg-surface/90 backdrop-blur-md md:bottom-0">
        <div class="max-w-3xl mx-auto px-5 sm:px-6 py-3.5 flex items-center gap-3">
           <p class="text-xs text-text-dim hidden sm:block">
              <span v-if="!canSave" class="text-orange font-bold">Add a title and category to save</span>

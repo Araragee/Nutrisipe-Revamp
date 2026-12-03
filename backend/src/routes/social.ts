@@ -7,6 +7,10 @@ const router = Router()
 router.post('/follow/:userId', authenticate, socialController.followUserHandler)
 router.delete('/follow/:userId', authenticate, socialController.unfollowUserHandler)
 
+router.post('/block/:userId', authenticate, socialController.blockUserHandler)
+router.delete('/block/:userId', authenticate, socialController.unblockUserHandler)
+router.get('/blocked', authenticate, socialController.listBlockedUsersHandler)
+
 router.post('/like/:postId', authenticate, socialController.likePostHandler)
 router.delete('/like/:postId', authenticate, socialController.unlikePostHandler)
 

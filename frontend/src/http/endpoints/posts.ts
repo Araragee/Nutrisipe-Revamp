@@ -1,6 +1,11 @@
 import { httpClient } from '../client'
+import type { Recipe } from '@/types/Recipe'
 import type { Post } from '@/types/Post'
 import type { PaginatedResponse, ApiResponse } from '@/types/ApiResponse'
+
+type PostInput = Omit<Partial<Post>, 'recipe'> & {
+  recipe?: Omit<Recipe, 'id' | 'postId' | 'createdAt' | 'updatedAt'>
+}
 
 export const postsApi = {
   getFeed: (page = 1, limit = 20) =>
@@ -20,9 +25,9 @@ export const postsApi = {
       params: { page, limit },
     }),
 
-  create: (data: Partial<Post>) => httpClient.post<ApiResponse<Post>>('/posts', data),
+  create: (data: PostInput) => httpClient.post<ApiResponse<Post>>('/posts', data),
 
-  update: (id: string, data: Partial<Post>) =>
+  update: (id: string, data: PostInput) =>
     httpClient.put<ApiResponse<Post>>(`/posts/${id}`, data),
 
   delete: (id: string) =>
